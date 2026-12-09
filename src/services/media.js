@@ -108,6 +108,21 @@ function newRow(userId, { originalName, inLibrary = true, status = 'uploading' }
   return mid;
 }
 
+/** Register a file already on disk (e.g. a rendered video) as media; the file is moved. */
+export async function registerFile(userId, filePath, opts = {}) {
+  const mid = newRow(userId, opts);
+  const p = path.join(config.mediaDir, mid);
+  try { fs.renameSync(filePath, p); } catch { fs.copyFileSync(filePath, p); fs.rmSync(filePath, { force: true }); }
+  try { const m = await finalize(mid, p); if (opts.alt_text) return setAlt(mid, opts.alt_text); return m; }
+  catch (e) {
+    for (const suffix of ['', '.jpg', '.png', '.original.png', '.mp4', '.mov']) fs.rmSync(p + suffix, { force: true });
+    run('DELETE FROM media WHERE id=?', mid); throw e;
+  }
+}
+
+// Clips and music held by a video-editor job that can still run (or be retried).
+const inVideoJob = (like) => !!one("SELECT 1 FROM video_jobs WHERE status IN ('queued','running','failed') AND clip_media_ids LIKE ?", like);
+
 export async function saveBuffer(userId, buf, opts = {}) {
   if (!buf?.length) throw err(400, 'validation_failed', 'File kosong');
   if (buf.length > LIMITS.direct) throw err(400, 'validation_failed', "Direct uploads are limited to 100 MB. Use chunked uploads for larger videos.");
@@ -270,6 +285,7 @@ function mediaInActiveUse(mediaId) {
   const like = `%"${mediaId}"%`;
   if (one("SELECT 1 FROM generator_runs WHERE status IN ('planned','queued','running','concept_review','review','failed') AND (media_ids LIKE ? OR reference_media_ids LIKE ? OR media_versions LIKE ?)", like, like, like)) return true;
   if (one("SELECT 1 FROM ai_drafts WHERE status='pending' AND (media_ids LIKE ? OR targets LIKE ?)", like, like)) return true;
+  if (inVideoJob(like)) return true;
   return !!one(`SELECT 1 FROM post_targets t JOIN posts p ON p.id=t.post_id
     WHERE t.status IN ('pending','publishing') AND (p.media_ids LIKE ? OR t.media_ids LIKE ? OR t.options LIKE ?)`, like, like, like);
 }
@@ -290,6 +306,7 @@ export function purgePublishedMedia() {
     const like = `%"${m.id}"%`;
     if (one("SELECT 1 FROM generator_runs WHERE status IN ('planned','queued','running','concept_review','review','failed') AND (media_ids LIKE ? OR reference_media_ids LIKE ? OR media_versions LIKE ?)", like, like, like)) continue;
     if (one("SELECT 1 FROM ai_drafts WHERE status='pending' AND (media_ids LIKE ? OR targets LIKE ?)", like, like)) continue;
+    if (inVideoJob(like)) continue;
     const uses = all(`SELECT t.status FROM post_targets t JOIN posts p ON p.id=t.post_id
       WHERE p.media_ids LIKE ? OR t.media_ids LIKE ? OR t.options LIKE ?`, like, like, like);
     if (!uses.some(u => u.status === 'published')) continue;
@@ -311,6 +328,7 @@ export function gcMedia() {
     const like = `%"${m.id}"%`;
     if (one("SELECT 1 FROM generator_runs WHERE status IN ('planned','queued','running','concept_review','review','failed') AND (media_ids LIKE ? OR reference_media_ids LIKE ? OR media_versions LIKE ?)", like, like, like)) continue;
     if (one("SELECT 1 FROM ai_drafts WHERE status='pending' AND (media_ids LIKE ? OR targets LIKE ?)", like, like)) continue;
+    if (inVideoJob(like)) continue;
     const uses = all('SELECT t.status, t.published_at, p.updated_at FROM post_targets t JOIN posts p ON p.id=t.post_id WHERE p.media_ids LIKE ? OR t.media_ids LIKE ? OR t.options LIKE ?', like, like, like);
     const busy = uses.some((u) => ['pending', 'publishing'].includes(u.status) || (u.published_at || u.updated_at) > monthAgo);
     if (!busy) { if (m.path) fs.rmSync(m.path, { force: true });if(m.source_path)fs.rmSync(m.source_path,{force:true});removeCutout(m); run('DELETE FROM media WHERE id=?', m.id); }

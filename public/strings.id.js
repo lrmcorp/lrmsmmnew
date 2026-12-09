@@ -12,6 +12,7 @@ export const STRINGS_ID = {
   "nav.comments": "Komentar",
   "nav.insights": "Insights",
   "nav.accounts": "Perusahaan & Akun",
+  "nav.videoEditor": "Editor Video",
   "nav.media": "Pustaka Media",
   "nav.team": "Tim & Akses",
   "nav.developer": "API & AI",

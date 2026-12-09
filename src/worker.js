@@ -7,6 +7,7 @@ import { refreshExpiringTokens, refreshAllProfiles } from './services/accounts.j
 import { gcMedia, purgePublishedMedia } from './services/media.js';
 import { runGeneratorTick, expireDrafts } from './services/generator.js';
 import { syncAllMessages } from './services/messages.js';
+import { runVideoTick, cleanWorkDirs } from './services/video-editor/jobs.js';
 
 const JOBS = [
   { name: 'generator_draft_expiry', everyMs: 15 * 60_000, fn: expireDrafts },
@@ -35,8 +36,11 @@ export async function runJobNow(name) {
 
 export function startWorker() {
   if (config.disableWorker) { console.log('[worker] disabled'); return; }
+  // A render interrupted by a restart left its scratch files behind.
+  try { cleanWorkDirs(); } catch { /* nothing to clean */ }
   const tick = async () => {
     try { runGeneratorTick(); } catch { console.error('[generator] background tick failed'); }
+    try { runVideoTick(); } catch (e) { console.error('[video-editor] tick failed', e?.message); }
     try { await runPublisherTick(); purgePublishedMedia(); } catch (e) { console.error('[publisher]', e); }
     for (const j of JOBS) {
       const last = Number(kvGet(`job:${j.name}`) || 0);

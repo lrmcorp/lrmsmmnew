@@ -1,5 +1,6 @@
 FROM node:22-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/*
+# fonts-inter: the Video Editor burns its titles and subtitles with Inter (libass via fontconfig).
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-inter fontconfig && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --chown=node:node package*.json ./
 RUN --mount=type=secret,id=proxy_ca \

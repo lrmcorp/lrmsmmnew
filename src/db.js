@@ -319,6 +319,41 @@ for(const [column,definition] of [['agents_pinned',"INTEGER NOT NULL DEFAULT 0"]
  if(!db.prepare('PRAGMA table_info(generator_runs)').all().some(c=>c.name===column))db.exec(`ALTER TABLE generator_runs ADD COLUMN ${column} ${definition}`);
 }
 
+// Video editor: raw clips in, one edited reel out (src/services/video-editor/).
+// clip_media_ids holds every clip, including ones imported from Drive, so a
+// retry never downloads twice and media GC keeps them while the job can run.
+db.exec(`CREATE TABLE IF NOT EXISTS video_jobs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  brief TEXT NOT NULL DEFAULT '',
+  target_seconds INTEGER NOT NULL DEFAULT 30,
+  language TEXT NOT NULL DEFAULT '',
+  subtitles INTEGER NOT NULL DEFAULT 0,
+  clip_media_ids TEXT NOT NULL DEFAULT '[]',
+  drive_links TEXT NOT NULL DEFAULT '[]',
+  music_id TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',     -- queued | running | done | failed | cancelled
+  stage TEXT NOT NULL DEFAULT '',
+  progress REAL NOT NULL DEFAULT 0,
+  edl TEXT,
+  notes TEXT NOT NULL DEFAULT '[]',
+  output_media_id TEXT,
+  run_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE(user_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS video_jobs_user ON video_jobs(user_id, created_at);
+CREATE TABLE IF NOT EXISTS video_music (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, path TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);`);
+
 // The caption/on-image language a session chose, resolved once at creation.
 // Empty on runs created before this column existed; those fall back to the
 // account's Brand Kit default exactly as they did then.
