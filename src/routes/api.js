@@ -7,6 +7,7 @@ import { err, hashPassword } from '../util.js';
 import * as accounts from '../services/accounts.js';
 import * as posts from '../services/posts.js';
 import * as media from '../services/media.js';
+import * as videoEditor from '../services/video-editor/jobs.js';
 import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
 import { RULES } from '../services/rules.js';
@@ -309,6 +310,26 @@ api.post('/posts/:id/publish', W, (req, res) => { assertPostEdit(U(req), req.par
 api.post('/posts/:id/retry', W, (req, res) => { assertPostEdit(U(req), req.params.id); const p = posts.retryPost(req.params.id); audit(req.auth, 'post.retry', 'post', p.id); kick(); res.json(p); });
 api.post('/posts/:id/remove', W, (req, res) => { assertPostEdit(U(req), req.params.id); posts.removePost(req.params.id); audit(req.auth, 'post.remove', 'post', req.params.id); res.status(204).end(); });
 api.get('/posts/:id/insights', (req, res) => { assertPostView(U(req), req.params.id); res.json(eng.postInsights(req.params.id)); });
+
+// ---- Video editor: raw clips -> one edited reel (draft in review) ----
+api.get('/video-jobs', sessionOnly, (req, res) => res.json({ data: videoEditor.listJobs(U(req)) }));
+api.get('/video-jobs/:id', sessionOnly, (req, res) => res.json(videoEditor.getJob(U(req), req.params.id)));
+api.post('/video-jobs', sessionOnly, (req, res) => {
+  const job = videoEditor.createJob(U(req), req.body || {});
+  if (!job.replayed) audit(req.auth, 'video.create', 'video_job', job.id, { account_id: job.account_id, clips: job.clip_media_ids.length, drive_links: job.drive_links.length });
+  setImmediate(() => videoEditor.runVideoTick());
+  res.status(job.replayed ? 200 : 201).json(job);
+});
+api.post('/video-jobs/:id/cancel', sessionOnly, (req, res) => { const job = videoEditor.cancelJob(U(req), req.params.id); audit(req.auth, 'video.cancel', 'video_job', job.id); res.json(job); });
+api.post('/video-jobs/:id/retry', sessionOnly, (req, res) => { const job = videoEditor.retryJob(U(req), req.params.id); audit(req.auth, 'video.retry', 'video_job', job.id); setImmediate(() => videoEditor.runVideoTick()); res.json(job); });
+api.delete('/video-jobs/:id', sessionOnly, (req, res) => { videoEditor.deleteJob(U(req), req.params.id); audit(req.auth, 'video.delete', 'video_job', req.params.id); res.status(204).end(); });
+api.get('/video-music', sessionOnly, (req, res) => res.json({ data: videoEditor.listMusic(U(req)) }));
+api.post('/video-music', sessionOnly, express.raw({ type: () => true, limit: '31mb' }), async (req, res) => {
+  const track = await videoEditor.saveMusic(U(req), req.body, decodeURIComponent(String(req.get('x-file-name') || 'music')));
+  audit(req.auth, 'video.music.upload', 'video_music', track.id);
+  res.status(201).json(track);
+});
+api.delete('/video-music/:id', sessionOnly, async (req, res) => { await videoEditor.deleteMusic(U(req), req.params.id); res.status(204).end(); });
 
 // ---- media (shared team library) ----
 const raw = express.raw({ type: () => true, limit: '101mb' });

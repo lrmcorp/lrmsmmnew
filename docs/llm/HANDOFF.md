@@ -28,6 +28,12 @@ handoff is for.
   API & AI panel, reported by the owner ("codex logged in"); not observed by an
   agent. Still unverified: a real model answer, whether each generator stage's
   JSON schema is satisfied, and image generation.
+- **Video Editor added (2026-12-09):** raw clips or public Google Drive links
+  -> one edited 1080x1920 reel as a draft in review. ffmpeg-only pipeline;
+  details, decisions and what is unverified in `docs/llm/VIDEO_EDITOR.md`.
+  New tables `video_jobs` and `video_music`; the production image now installs
+  `fonts-inter`; CI installs system ffmpeg for the test job. A real model edit,
+  real Whisper and real Drive downloads have not been exercised.
 - **Fallback extended to every provider (2026-11-26, owner's instruction):** a
   draft whose Image stage was Gemini still failed with `RESOURCE_EXHAUSTED`,
   because only `lrmplans` had a fallback. Now any failing stage continues along

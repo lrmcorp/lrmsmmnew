@@ -21,7 +21,7 @@ import { createPost, publicPost, getPost } from './posts.js';
 import { receiveDraft } from './ai-drafts.js';
 import * as storytelling from './storytelling.js';
 import { PROVIDERS, generateText as providerText, generateImage as providerImage, geminiModels, currentModel } from '../llm/providers.js';
-import { withPlanFallback } from './provider-fallback.js';
+import { withPlanFallback, TEXT_ORDER } from './provider-fallback.js';
 import { PLANS_PROVIDER, plansAvailable, assertOwnerMayUsePlans } from '../llm/plans.js';
 import { withPlanContext } from '../llm/plan-context.js';
 
@@ -60,6 +60,38 @@ const keyOf = (userId, provider) => {
 const savedKey = (userId, provider) => { try { return keyOf(userId, provider) || null; } catch { return null; } };
 const generateText = withPlanFallback(providerText, 'text', savedKey);
 const generateImage = withPlanFallback(providerImage, 'image', savedKey);
+/** The Owner's saved key for a provider, or null ('' for the keyless plan). */
+export const savedKeyFor = (user, provider) => provider === PLANS_PROVIDER ? (user?.role === 'owner' ? '' : null) : savedKey(user.id, provider);
+
+/**
+ * One text call as the given stage's agent, with the usual fallback. When the
+ * stage's own provider has no key, the first provider in the fallback order
+ * that has one answers instead of an empty-key request being sent.
+ */
+export async function stageText(user, role, { sessionId, system, prompt, images = [], jsonSchema = null, maxTokens = 4000, imageDetail = 'low' }) {
+  const a = settings(user).agents[role] || settings(user).agents.concept;
+  let { provider, model } = a, key = savedKeyFor(user, provider);
+  if (key === null) {
+    provider = TEXT_ORDER.find((p) => p !== PLANS_PROVIDER && savedKey(user.id, p) !== null);
+    if (!provider) throw err(400, 'provider_key_missing', "Add an API key for an AI provider in personal settings.");
+    key = savedKey(user.id, provider);
+    model = (images.length ? PROVIDERS[provider].visionModel : null) || PROVIDERS[provider].textModel;
+  }
+  return withPlanContext({ user, sessionId }, () => generateText({ provider, model, key, system: `${a.instructions ? a.instructions + '\n' : ''}${system}`, prompt, images, jsonSchema, maxTokens, imageDetail }));
+}
+
+/** A finished reel (already rendered) as a draft in review, like a story-mode reel. */
+export function createReelDraft(user, { requestId, accountId, title, caption, brief, mediaId, language = '', note }) {
+  assertAccount(user, accountId);
+  const rid = id('gen');
+  const agents = cleanAgents(settings(user).agents);
+  const output = { title, caption, slides: [{ prompt: brief || title }] };
+  const steps = { concept: { status: 'done', output }, revision: { status: 'done', output }, image: { status: 'done', source: 'video_editor' }, final: { status: 'manual', source: 'video_editor', output: note || 'Edited automatically from your raw clips. Watch the whole video before approving publication.' } };
+  run("INSERT INTO generator_runs(id,user_id,request_id,request_hash,brief,targets,slide_count,agents,status,created_at,updated_at,title,draft_touched_at,caption_language) VALUES(?,?,?,?,?,?,1,?,'review',?,?,?,?,?)",
+    rid, user.id, requestId, sha256(requestId), (brief || title || 'Edited video').slice(0, 10000), JSON.stringify([{ account_id: accountId }]), JSON.stringify(agents), now(), now(), (title || 'Edited video').slice(0, 200), now(), language || '');
+  run("UPDATE generator_runs SET caption=?,media_ids=?,steps=?,content_type='reel',concept_approved_at=? WHERE id=?", caption || '', JSON.stringify([mediaId]), JSON.stringify(steps), now(), rid);
+  return rid;
+}
 export function settings(user) {
   const stored=parseJSON(one('SELECT agents FROM generator_settings WHERE user_id=?',user.id)?.agents,{});
   const keys=all('SELECT provider,updated_at FROM generator_keys WHERE user_id=?', user.id);

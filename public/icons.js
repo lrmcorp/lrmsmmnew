@@ -1,5 +1,7 @@
 // Heroicons v1 outline (MIT, Tailwind Labs) — same icon set as hrd.playgo.id
 export const HERO = {
+"film": '<path stroke-linecap="round" stroke-linejoin="round" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1z"/>',
+"music-note": '<path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.1-1.34 2-3 2s-3-.9-3-2 1.34-2 3-2 3 .9 3 2zm12-3c0 1.1-1.34 2-3 2s-3-.9-3-2 1.34-2 3-2 3 .9 3 2zM9 10l12-3"/>',
 "dots-horizontal": '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
 "information-circle": '<circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v6m0-10h.01"/>',
 "office-building": '<path stroke-linecap="round" stroke-linejoin="round" d="M4 21h16M6 21V3h12v18M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-5h4v5"/>',
