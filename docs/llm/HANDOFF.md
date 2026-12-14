@@ -28,6 +28,11 @@ handoff is for.
   API & AI panel, reported by the owner ("codex logged in"); not observed by an
   agent. Still unverified: a real model answer, whether each generator stage's
   JSON schema is satisfied, and image generation.
+- **Photos and Google Drive import (2026-12-14):** Media Library has "Import
+  from Google Drive" (photos JPG/PNG/HEIC/WEBP and videos, files or folders);
+  the Video Editor accepts photos (uploads and Drive) as slow-zoom stills, up
+  to 30 items, and resumes a Drive import after a failed download. See
+  `docs/llm/VIDEO_EDITOR.md`. Tested with stubbed Drive responses only.
 - **Video Editor added (2026-12-09):** raw clips or public Google Drive links
   -> one edited 1080x1920 reel as a draft in review. ffmpeg-only pipeline;
   details, decisions and what is unverified in `docs/llm/VIDEO_EDITOR.md`.

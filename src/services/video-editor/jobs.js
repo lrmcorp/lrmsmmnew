@@ -27,7 +27,7 @@ import { buildAss, wordsOnTimeline } from './captions.js';
 import { render, TRANSITIONS } from './render.js';
 import { resolveDriveLinks, importDriveFile } from './drive.js';
 
-export const LIMITS = { clips: 12, driveLinks: 10, minSeconds: 10, maxSeconds: 90, sourceSeconds: 20 * 60, musicBytes: 30 * 1024 * 1024, musicSeconds: 15 * 60, queuedPerUser: 5 };
+export const LIMITS = { clips: 30, stillSeconds: 6, driveLinks: 10, minSeconds: 10, maxSeconds: 90, sourceSeconds: 20 * 60, musicBytes: 30 * 1024 * 1024, musicSeconds: 15 * 60, queuedPerUser: 5 };
 const STALE_MS = 15 * 60_000;
 const workRoot = () => path.join(config.dataDir, 'video-work');
 const musicDir = () => path.join(config.dataDir, 'video-music');
@@ -89,10 +89,10 @@ export function createJob(user, body = {}) {
   if (!Number.isInteger(target) || target < LIMITS.minSeconds || target > LIMITS.maxSeconds) throw err(400, 'validation_failed', `Target length must be ${LIMITS.minSeconds}–${LIMITS.maxSeconds} seconds.`);
   const clips = Array.isArray(body.clip_media_ids) ? body.clip_media_ids : [];
   const links = (Array.isArray(body.drive_links) ? body.drive_links : []).map((l) => String(l).trim()).filter(Boolean);
-  if (!clips.length && !links.length) throw err(400, 'validation_failed', 'Upload at least one video or paste a Google Drive link.');
-  if (clips.length > LIMITS.clips || new Set(clips).size !== clips.length) throw err(400, 'validation_failed', `Choose up to ${LIMITS.clips} different clips.`);
+  if (!clips.length && !links.length) throw err(400, 'validation_failed', 'Upload at least one photo or video, or paste a Google Drive link.');
+  if (clips.length > LIMITS.clips || new Set(clips).size !== clips.length) throw err(400, 'validation_failed', `Choose up to ${LIMITS.clips} different photos and clips.`);
   if (links.length > LIMITS.driveLinks) throw err(400, 'validation_failed', `Paste up to ${LIMITS.driveLinks} Google Drive links.`);
-  for (const mid of clips) if (!one("SELECT 1 FROM media WHERE id=? AND user_id=? AND kind='video' AND status='ready'", mid, user.id)) throw err(400, 'validation_failed', 'Each clip must be a video you uploaded yourself.');
+  for (const mid of clips) if (!one("SELECT 1 FROM media WHERE id=? AND user_id=? AND kind IN ('video','image') AND status='ready'", mid, user.id)) throw err(400, 'validation_failed', 'Each clip must be a photo or video you uploaded yourself.');
   if (body.music_id != null && !one('SELECT 1 FROM video_music WHERE id=? AND user_id=?', body.music_id, user.id)) throw err(400, 'validation_failed', 'Music track not found.');
   const subtitles = body.subtitles === true;
   if (subtitles && !savedKeyFor(user, 'openai')) throw err(400, 'provider_key_missing', 'Subtitles use OpenAI transcription: add your OpenAI API key in personal settings, or turn subtitles off.');
@@ -166,32 +166,40 @@ async function processJob(user, jid, signal) {
   await fs.rm(workDir, { recursive: true, force: true });
   await fs.mkdir(workDir, { recursive: true });
   try {
-    // 1. Import Drive links once; the media ids are kept for retries.
+    // 1. Import Drive links. Links are first resolved into a queue of files,
+    // which is saved; each imported file leaves the queue and joins
+    // clip_media_ids. A retry after a failed download resumes the queue
+    // instead of downloading everything again or forgetting the rest.
     let clipIds = parseJSON(job.clip_media_ids, []);
-    const links = parseJSON(job.drive_links, []);
-    if (links.length) {
-      step('Importing from Google Drive', 0.02);
-      const files = await resolveDriveLinks(links);
-      for (const [i, f] of files.entries()) {
-        if (clipIds.length >= LIMITS.clips) { notes.push(`Only the first ${LIMITS.clips} clips were used.`); break; }
-        step(`Downloading Drive video ${i + 1} of ${files.length}`, 0.02 + 0.08 * (i / files.length));
-        const m = await importDriveFile(user.id, f);
-        clipIds.push(m.id);
-        update(jid, { clip_media_ids: JSON.stringify(clipIds), drive_links: JSON.stringify([]) });
-      }
+    let pending = parseJSON(job.drive_links, []);
+    if (pending.some((x) => typeof x === 'string')) {
+      step('Reading Google Drive links', 0.02);
+      const { files, skipped } = await resolveDriveLinks(pending.filter((x) => typeof x === 'string'), { max: LIMITS.clips });
+      pending = [...pending.filter((x) => typeof x === 'object'), ...files];
+      for (const x of skipped.slice(0, 5)) notes.push(`Skipped ${x.name}: ${x.reason}.`);
+      update(jid, { drive_links: JSON.stringify(pending) });
     }
-    // 2. Probe.
+    for (let i = 0; pending.length; i++) {
+      if (clipIds.length >= LIMITS.clips) { notes.push(`Only the first ${LIMITS.clips} photos and clips were used.`); pending = []; update(jid, { drive_links: '[]' }); break; }
+      const f = pending[0];
+      step(`Downloading from Google Drive: ${f.name || 'file ' + (i + 1)}`, 0.02 + Math.min(0.08, 0.01 * i));
+      const m = await importDriveFile(user.id, f);
+      clipIds.push(m.id); pending.shift();
+      update(jid, { clip_media_ids: JSON.stringify(clipIds), drive_links: JSON.stringify(pending) });
+    }
+    // 2. Probe. Photos become still shots with a slow zoom.
     step('Reading clips', 0.1);
     const clips = [];
     for (const [index, mid] of clipIds.entries()) {
-      const m = one("SELECT * FROM media WHERE id=? AND user_id=? AND kind='video' AND status='ready'", mid, user.id);
-      if (!m?.path || !fss.existsSync(m.path)) throw err(400, 'clip_missing', `Clip ${index + 1} is no longer available; upload it again.`);
+      const m = one("SELECT * FROM media WHERE id=? AND user_id=? AND kind IN ('video','image') AND status='ready'", mid, user.id);
+      if (!m?.path || !fss.existsSync(m.path)) throw err(400, 'clip_missing', `Item ${index + 1} is no longer available; upload it again.`);
+      if (m.kind === 'image') { clips.push({ index, file: m.path, image: true, duration: LIMITS.stillSeconds, width: m.width || 1080, height: m.height || 1350, hasVideo: true, hasAudio: false }); continue; }
       const p = await probe(m.path, { signal });
       if (!p.hasVideo || p.duration < 0.8) { notes.push(`Clip ${index + 1} has no usable video and was skipped.`); continue; }
       clips.push({ index, file: m.path, ...p });
     }
-    if (!clips.length) throw err(400, 'no_clips', 'None of the clips has usable video.');
-    if (clips.reduce((n, c) => n + c.duration, 0) > LIMITS.sourceSeconds) throw err(400, 'clips_too_long', 'Raw clips are limited to 20 minutes in total per video.');
+    if (!clips.length) throw err(400, 'no_clips', 'None of the photos or clips is usable.');
+    if (clips.filter((c) => !c.image).reduce((n, c) => n + c.duration, 0) > LIMITS.sourceSeconds) throw err(400, 'clips_too_long', 'Raw clips are limited to 20 minutes in total per video.');
     // 3. Shots and key frames.
     const candidates = await analyseClips(clips, workDir, { signal, onStep: (s) => step(s, 0.15) });
     // 4. Words.
@@ -250,7 +258,7 @@ async function processJob(user, jid, signal) {
     const output = path.join(workDir, 'output.mp4');
     let lastWrite = 0;
     await render({
-      segments: segments.map((s) => { const c = clips.find((x) => x.index === s.clip); return { ...s, file: c.file, width: c.width, height: c.height, hasAudio: c.hasAudio }; }),
+      segments: segments.map((s) => { const c = clips.find((x) => x.index === s.clip); return { ...s, file: c.file, width: c.width, height: c.height, hasAudio: c.hasAudio, image: !!c.image }; }),
       music: music ? { file: music.path, offset: beats.length ? beats[0] : 0 } : null,
       assFile, output, workDir, signal,
       onProgress: (f) => { if (Date.now() - lastWrite > 2000) { lastWrite = Date.now(); step('Rendering', 0.55 + 0.42 * f); } },
@@ -260,7 +268,7 @@ async function processJob(user, jid, signal) {
     const m = await media.registerFile(user.id, output, { originalName: `${(edl.title || 'edited-video').replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 60) || 'edited-video'}.mp4`, inLibrary: false });
     const runId = createReelDraft(user, {
       requestId: `video-${jid}`, accountId: job.account_id, title: edl.title || 'Edited video', caption: edl.caption || job.brief, brief: job.brief, mediaId: m.id, language: job.language,
-      note: `Edited automatically from ${clips.length} clip(s) into ${total.toFixed(1)} s${music ? ' with your music' : ''}${words.length ? ' and subtitles' : ''}. Watch the whole video before approving publication.`,
+      note: `Edited automatically from ${clips.length} photo(s)/clip(s) into ${total.toFixed(1)} s${music ? ' with your music' : ''}${words.length ? ' and subtitles' : ''}. Watch the whole video before approving publication.`,
     });
     update(jid, { status: 'done', stage: 'Done', progress: 1, output_media_id: m.id, run_id: runId, edl: JSON.stringify({ title: edl.title, hook: edl.hook, caption: edl.caption, duration: +total.toFixed(2), segments: timeline }), notes: JSON.stringify(notes), error: null });
   } finally {

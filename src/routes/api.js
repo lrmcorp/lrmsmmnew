@@ -8,6 +8,7 @@ import * as accounts from '../services/accounts.js';
 import * as posts from '../services/posts.js';
 import * as media from '../services/media.js';
 import * as videoEditor from '../services/video-editor/jobs.js';
+import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
 import { RULES } from '../services/rules.js';
@@ -338,6 +339,22 @@ const ownUpload = (req, _res, next) => {
   if (!one('SELECT 1 FROM media WHERE id=? AND user_id=?', req.params.id, U(req).id)) throw err(404, 'not_found', "Upload not found.");
   next();
 };
+// Google Drive ("Anyone with the link"): resolve links into files, then import
+// one file per request so a large video never holds a request open for long
+// and the page can show progress per file.
+api.post('/media/drive/resolve', W, async (req, res) => {
+  const links = (Array.isArray(req.body?.links) ? req.body.links : []).map((l) => String(l).trim()).filter(Boolean);
+  if (!links.length || links.length > 20) throw err(400, 'validation_failed', 'Paste 1–20 Google Drive file or folder links.');
+  res.json(await resolveDriveLinks(links, { max: 50 }));
+});
+api.post('/media/drive/import', W, async (req, res) => {
+  const b = req.body || {};
+  if (typeof b.id !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(b.id)) throw err(400, 'validation_failed', 'A Google Drive file id is required.');
+  const file = { id: b.id, name: typeof b.name === 'string' ? b.name.slice(0, 200) : '', kind: ['image', 'video'].includes(b.kind) ? b.kind : null };
+  const m = await importDriveFile(U(req).id, file, { inLibrary: b.in_library !== false });
+  audit(req.auth, 'media.drive_import', 'media', m.id, { kind: m.type });
+  res.status(201).json(m);
+});
 api.post('/media/from-url', W, async (req, res) => res.status(201).json(await media.fromUrl(U(req).id, req.body?.url, req.body || {})));
 api.post('/media/upload', W, raw, async (req, res) => {
   const inLib = req.query.in_library !== 'false';

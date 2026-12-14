@@ -627,3 +627,14 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .ve-caption { white-space: pre-wrap; margin: .5rem 0 0; }
 .ve-notes { margin: 0; padding-left: 1.1rem; font-size: .8125rem; }
 @media (max-width: 900px) { .ve-layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* Google Drive import dialog (public/drive-import.js) */
+.di-body { display: flex; flex-direction: column; gap: .75rem; min-width: min(560px, 80vw); }
+.di-body textarea { width: 100%; }
+.di-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .375rem; max-height: 40vh; overflow: auto; }
+.di-list li { display: flex; justify-content: space-between; gap: .75rem; padding: .375rem .5rem; border-radius: 8px; background: var(--slate-50, #f8fafc); }
+.di-list li.done { background: #f0fdf4; }
+.di-list li.failed { background: #fef2f2; }
+.di-list li.skipped { opacity: .7; }
+.di-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.di-list li > .small { text-align: right; overflow-wrap: anywhere; }

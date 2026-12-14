@@ -196,7 +196,7 @@ export async function fromUrl(userId, rawUrl, opts = {}) {
     : await openValidated(u);
   const len = Number(res.headers?.['content-length'] || 0);
   if (len > LIMITS.video) throw err(400, 'video_too_large', 'File lebih dari 300 MB');
-  const mid = newRow(userId, { originalName: path.basename(u.pathname) || 'remote', inLibrary: opts.in_library ?? true });
+  const mid = newRow(userId, { originalName: opts.original_name || path.basename(u.pathname) || 'remote', inLibrary: opts.in_library ?? true });
   const p = path.join(config.mediaDir, mid);
   const out = fs.createWriteStream(p);
   let total = 0;

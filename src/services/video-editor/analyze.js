@@ -70,6 +70,7 @@ export function thin(list, max) {
 export async function analyseClips(clips, workDir, { signal, onStep } = {}) {
   let candidates = [];
   for (const c of clips) {
+    if (c.image) { candidates.push({ clip: c.index, start: 0, end: c.duration, sound: 0, photo: true }); continue; }
     onStep?.(`Analysing clip ${c.index + 1} of ${clips.length}`);
     const cuts = c.duration > 2 ? await sceneCuts(c.file, workDir, { signal }) : [];
     const sound = c.hasAudio ? await soundRanges(c.file, c.duration, { signal }) : [];
@@ -82,7 +83,7 @@ export async function analyseClips(clips, workDir, { signal, onStep } = {}) {
   for (const c of candidates) {
     const file = clips.find((x) => x.index === c.clip).file;
     const thumb = path.join(workDir, `thumb-${c.id}.jpg`);
-    await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-ss', String(((c.start + c.end) / 2).toFixed(2)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '6', '-y', thumb], { signal, timeoutMs: 60_000 });
+    await runFfmpeg(['-hide_banner', '-loglevel', 'error', ...(c.photo ? [] : ['-ss', String(((c.start + c.end) / 2).toFixed(2))]), '-i', file, '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '6', '-y', thumb], { signal, timeoutMs: 60_000 });
     c.thumb = thumb;
   }
   return candidates;
