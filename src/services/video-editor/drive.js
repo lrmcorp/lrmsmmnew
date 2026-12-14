@@ -20,50 +20,78 @@ export function parseDriveLink(raw) {
 }
 
 /** Files in a public folder (first level), via Drive's public embedded view. */
-export async function listFolder(id, { fetchImpl = fetch } = {}) {
+export async function listFolder(id, opts = {}) {
+  const { fetchImpl = fetch } = opts;
   if (!ID.test(id)) throw err(400, 'drive_link_invalid', 'That Google Drive folder link is not valid.');
   let res;
   try { res = await fetchImpl(`https://drive.google.com/embeddedfolderview?id=${id}`, { redirect: 'manual', signal: AbortSignal.timeout(20_000) }); }
   catch { throw err(502, 'drive_unreachable', 'Google Drive did not respond.'); }
   if (res.status !== 200) throw err(400, 'drive_not_public', 'That Google Drive folder is not shared as "Anyone with the link".');
   const html = (await res.text()).slice(0, 2_000_000);
-  const files = [];
+  const files = [], skipped = [];
   for (const m of html.matchAll(/id="entry-([A-Za-z0-9_-]{10,200})"[\s\S]*?class="flip-entry-title">([^<]*)</g)) {
     const name = m[2].replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
-    // Sub-folders and non-video files are skipped; videos are recognised by name.
-    if (/\.(mp4|mov|m4v)$/i.test(name)) files.push({ id: m[1], name });
+    // Photos and videos are recognised by name; sub-folders and documents are skipped.
+    const kind = kindOfName(name);
+    if (kind) files.push({ id: m[1], name, kind });
+    else skipped.push({ name, reason: 'Not a photo or video' });
   }
-  return files.slice(0, MAX_DRIVE_FILES);
+  return opts.withSkipped ? { files, skipped } : files.slice(0, MAX_DRIVE_FILES);
 }
 
-/** Expand pasted links into a list of file ids (folders listed), capped. */
-export async function resolveDriveLinks(links, opts = {}) {
-  const out = [];
+export const kindOfName = (name) => /\.(mp4|mov|m4v)$/i.test(name) ? 'video' : /\.(jpe?g|png|heic|heif|webp)$/i.test(name) ? 'image' : null;
+
+/**
+ * Expand pasted links into files (folders listed). kinds limits what is kept
+ * ('video', 'image'); a file link's kind is unknown until it is downloaded.
+ * Returns { files: [{ id, name, kind|null }], skipped: [{ name, reason }] }.
+ */
+export async function resolveDriveLinks(links, { kinds = ['video', 'image'], max = MAX_DRIVE_FILES, ...opts } = {}) {
+  const files = [], skipped = [];
   for (const raw of links) {
     const p = parseDriveLink(raw);
     if (!p) throw err(400, 'drive_link_invalid', `Not a Google Drive file or folder link: ${String(raw).slice(0, 120)}`);
-    if (p.kind === 'file') out.push({ id: p.id, name: '' });
+    if (p.kind === 'file') files.push({ id: p.id, name: '', kind: null });
     else {
-      const files = await listFolder(p.id, opts);
-      if (!files.length) throw err(400, 'drive_folder_empty', 'The Google Drive folder has no MP4 or MOV videos, or it is not shared as "Anyone with the link".');
-      out.push(...files);
+      const listed = await listFolder(p.id, { ...opts, withSkipped: true });
+      skipped.push(...listed.skipped);
+      for (const f of listed.files) (kinds.includes(f.kind) ? files : skipped).push(kinds.includes(f.kind) ? f : { name: f.name, reason: f.kind === 'image' ? 'Photos are not used here' : 'Videos are not used here' });
+      if (!listed.files.length) throw err(400, 'drive_folder_empty', 'The Google Drive folder has no photos or videos, or it is not shared as "Anyone with the link".');
     }
-    if (out.length > MAX_DRIVE_FILES) break;
   }
-  return out.slice(0, MAX_DRIVE_FILES);
+  if (files.length > max) skipped.push(...files.splice(max).map((f) => ({ name: f.name || f.id, reason: `Only the first ${max} files are imported` })));
+  return { files, skipped };
 }
 
-/** Download one public Drive file as a (non-library) media item. */
-export async function importDriveFile(userId, file) {
-  const url = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(file.id)}&export=download&confirm=t`;
-  try {
-    const m = await media.fromUrl(userId, url, { in_library: false });
-    if (m.type !== 'video' && m.kind !== 'video') throw err(400, 'drive_not_video', `Google Drive file ${file.name || file.id} is not a video.`);
-    return m;
-  } catch (e) {
-    if (e?.code === 'media_invalid_format' || e?.code === 'media_fetch_failed') {
-      throw err(400, 'drive_not_public', `Could not download ${file.name || 'a Google Drive file'}: share it as "Anyone with the link" and make sure it is an MP4 or MOV video.`);
+const download = (id) => `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
+// Drive's own JPEG rendering of an image: how HEIC/WEBP and very large photos
+// become a JPEG Instagram accepts, without a HEIC decoder on the server.
+const rendition = (id) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w3000`;
+
+/**
+ * Download one public Drive file as media. Videos and JPEG/PNG photos come as
+ * the original bytes (PNG transparency is kept for logos); other photos, and
+ * originals over the photo size limit, come as Drive's JPEG rendering.
+ */
+export async function importDriveFile(userId, file, { inLibrary = false, kinds = ['video', 'image'] } = {}) {
+  const label = file.name || 'a Google Drive file';
+  const opts = { in_library: inLibrary, ...(file.name ? { original_name: file.name } : {}) };
+  const notPublic = () => err(400, 'drive_not_public', `Could not download ${label}: share it as "Anyone with the link", and use a photo (JPG, PNG, HEIC, WEBP) or a video (MP4, MOV).`);
+  let m = null;
+  if (file.kind !== 'image' || /\.(jpe?g|png)$/i.test(file.name || '')) {
+    try { m = await media.fromUrl(userId, download(file.id), opts); }
+    catch (e) {
+      const retryable = ['media_invalid_format', 'image_too_large', 'media_fetch_failed'].includes(e?.code);
+      if (!retryable || file.kind === 'video') throw e?.code === 'media_invalid_format' || e?.code === 'media_fetch_failed' ? notPublic() : e;
     }
-    throw e;
   }
+  if (!m) {
+    try { m = await media.fromUrl(userId, rendition(file.id), opts); }
+    catch (e) { throw e?.code === 'media_invalid_format' || e?.code === 'media_fetch_failed' ? notPublic() : e; }
+  }
+  if (!kinds.includes(m.type)) {
+    try { media.deleteMedia(m.id); } catch { /* still referenced: leave it */ }
+    throw err(400, 'drive_wrong_kind', `${label} is a ${m.type === 'image' ? 'photo' : 'video'}, which is not used here.`);
+  }
+  return m;
 }

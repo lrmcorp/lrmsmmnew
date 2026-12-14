@@ -6,12 +6,26 @@ Page: `#/video-editor` (`public/video-editor.js`). Server:
 ("upload raw videos or paste Google Drive, get one polished 30–60 s video").
 
 ## Inputs
-- Clips: up to 12 MP4/MOV uploads (existing media upload, `in_library=false`)
-  and/or Google Drive links shared "Anyone with the link" (files or folders;
-  folders are listed through Drive's public `embeddedfolderview`, videos are
-  recognised by `.mp4/.mov/.m4v` names, max 12). Downloads go through
-  `media.fromUrl` (SSRF-checked). Imported ids are written back to
-  `clip_media_ids`, so a retry never downloads twice.
+- Photos and clips: up to 30 JPG/PNG/MP4/MOV uploads (existing media upload,
+  `in_library=false`) and/or Google Drive links shared "Anyone with the link"
+  (files or folders; folders are listed through Drive's public
+  `embeddedfolderview`, photos and videos recognised by name). Photos become
+  still shots with a slow zoom (zoompan at 2x, alternating in/out).
+  Links are resolved into a saved queue of files (`drive_links` then holds
+  file objects); each imported file leaves the queue for `clip_media_ids`, so
+  a retry after a failed download resumes without downloading twice.
+
+## Google Drive import (shared with the Media Library)
+`src/services/video-editor/drive.js`. Videos and JPG/PNG photos are fetched as
+the original bytes (`drive.usercontent.google.com/download`), keeping PNG
+transparency; HEIC/HEIF/WEBP photos, and originals over the 8 MB photo limit,
+are fetched as Drive's own JPEG rendition (`drive.google.com/thumbnail?sz=w3000`),
+so no HEIC decoder is needed on the server. All downloads go through
+`media.fromUrl` (SSRF-checked), with the Drive file name kept. The Media
+Library's "Import from Google Drive" dialog (`public/drive-import.js`) calls
+`POST /v1/media/drive/resolve {links}` then `POST /v1/media/drive/import
+{id,name,kind,in_library}` once per file (progress per file; a large video
+never holds one long request).
 - Optional music from the per-user music library (`video_music`, files in
   `DATA_DIR/video-music`, ≤30 MB, ≤15 min, validated with ffprobe). Audio is
   kept out of the post media table on purpose: it is never published.
@@ -64,6 +78,6 @@ or failed (`inVideoJob` in `media.js`). Work files live in
   on synthetic clicks. A local browser run uploaded clips + music through the
   page and got a finished reel; screenshots at 1280 px and 375 px.
 - Not verified: a real model's edit quality, real Whisper output, real Drive
-  downloads (no network to Google from the build session), render time and
+  downloads and Drive's thumbnail rendition for HEIC on real files (no network to Google from the build session), render time and
   memory on the production VPS, Debian ffmpeg 5.1 locally (CI's production-
   image test runs it).

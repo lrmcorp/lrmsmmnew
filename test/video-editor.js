@@ -35,18 +35,32 @@ const ff = (...a) => execFileSync('ffmpeg', ['-loglevel', 'error', '-y', ...a]);
 ff('-f', 'lavfi', '-i', 'testsrc2=size=720x1280:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000', '-t', '7', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', path.join(dir, 'talk.mp4'));
 ff('-f', 'lavfi', '-i', 'smptebars=size=1280x720:rate=25', '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(dir, 'wide.mp4'));
 ff('-f', 'lavfi', '-i', "aevalsrc='0.6*sin(2*PI*110*t)*exp(-8*mod(t,0.5))':s=44100", '-t', '40', path.join(dir, 'beat.mp3'));
+const photo = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1600x1200', '-frames:v', '1', '-f', 'mjpeg', '-']);
 const talk = await media.saveBuffer(user.id, fs.readFileSync(path.join(dir, 'talk.mp4')), { inLibrary: false, originalName: 'talk.mp4' });
 const wide = await media.saveBuffer(user.id, fs.readFileSync(path.join(dir, 'wide.mp4')), { inLibrary: false, originalName: 'wide.mp4' });
 
 // ---- provider stub ----
 const real = global.fetch;
 const calls = [];
-let editorFails = false;
+let editorFails = false, driveFlaky = false;
 global.fetch = async (url, opts = {}) => {
   const u = String(url);
   if (u.includes('/audio/transcriptions')) {
     calls.push({ kind: 'transcribe', url: u });
     return Response.json({ text: 'halo semua selamat datang di studio', words: ['halo', 'semua', 'selamat', 'datang', 'di', 'studio'].map((w, i) => ({ word: w, start: 0.4 + i * 0.4, end: 0.75 + i * 0.4 })) });
+  }
+  const driveId = u.match(/[?&]id=([A-Za-z0-9_-]+)/)?.[1];
+  if (u.startsWith('https://drive.google.com/embeddedfolderview')) {
+    calls.push({ kind: 'drive-folder', id: driveId });
+    return new Response('<div class="flip-entry" id="entry-1DriveVideoAbc"><div class="flip-entry-title">clip.mp4</div></div><div class="flip-entry" id="entry-1DrivePhotoAbc"><div class="flip-entry-title">cover.HEIC</div></div><div class="flip-entry" id="entry-1DriveFlakyAbc"><div class="flip-entry-title">late.mov</div></div>', { status: 200 });
+  }
+  if (u.startsWith('https://drive.usercontent.google.com/download') || u.startsWith('https://drive.google.com/thumbnail')) {
+    const thumb = u.includes('/thumbnail');
+    calls.push({ kind: thumb ? 'drive-thumb' : 'drive-download', id: driveId });
+    if (driveId === '1DriveFlakyAbc' && driveFlaky) { driveFlaky = false; return new Response('busy', { status: 503 }); }
+    if (/Video|Flaky/.test(driveId) && !thumb) return new Response(fs.readFileSync(path.join(dir, 'talk.mp4')), { status: 200 });
+    if (/Photo|Jpeg/.test(driveId)) return new Response(photo, { status: 200 });
+    return new Response('<html>Sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } });
   }
   if (/openai\.com|anthropic\.com|googleapis\.com|deepseek\.com/.test(u)) {
     const body = JSON.parse(opts.body);
@@ -78,11 +92,17 @@ test('Drive links: files, folders and anything else', async () => {
   assert.deepEqual(drive.parseDriveLink('https://drive.google.com/drive/folders/1FolderIdAbcdefg?usp=drive_link'), { kind: 'folder', id: '1FolderIdAbcdefg' });
   assert.equal(drive.parseDriveLink('https://evil.example/file/d/1AbCdEfGhIjKlMnOp'), null, 'only Google hosts');
   assert.equal(drive.parseDriveLink('https://drive.google.com/file/d/../../x/view'), null, 'ids are validated');
-  const html = '<div class="flip-entry" id="entry-1VideoAbcdefghij"><div class="flip-entry-title">Take 1.MOV</div></div><div class="flip-entry" id="entry-1DocAbcdefghijk"><div class="flip-entry-title">notes.pdf</div></div>';
+  const html = '<div class="flip-entry" id="entry-1VideoAbcdefghij"><div class="flip-entry-title">Take 1.MOV</div></div><div class="flip-entry" id="entry-1PhotoAbcdefghi"><div class="flip-entry-title">IMG_0001.HEIC</div></div><div class="flip-entry" id="entry-1DocAbcdefghijk"><div class="flip-entry-title">notes.pdf</div></div>';
   let asked = null;
-  const files = await drive.listFolder('1FolderIdAbcdefg', { fetchImpl: async (u) => { asked = String(u); return new Response(html, { status: 200 }); } });
+  const fetchImpl = async (u) => { asked = String(u); return new Response(html, { status: 200 }); };
+  const files = await drive.listFolder('1FolderIdAbcdefg', { fetchImpl });
   assert.equal(asked, 'https://drive.google.com/embeddedfolderview?id=1FolderIdAbcdefg');
-  assert.deepEqual(files, [{ id: '1VideoAbcdefghij', name: 'Take 1.MOV' }], 'only videos are taken from a folder');
+  assert.deepEqual(files, [{ id: '1VideoAbcdefghij', name: 'Take 1.MOV', kind: 'video' }, { id: '1PhotoAbcdefghi', name: 'IMG_0001.HEIC', kind: 'image' }], 'photos and videos are taken from a folder, documents are not');
+  const both = await drive.resolveDriveLinks(['https://drive.google.com/drive/folders/1FolderIdAbcdefg'], { fetchImpl });
+  assert.equal(both.files.length, 2);
+  assert.deepEqual(both.skipped, [{ name: 'notes.pdf', reason: 'Not a photo or video' }]);
+  const videosOnly = await drive.resolveDriveLinks(['https://drive.google.com/drive/folders/1FolderIdAbcdefg'], { fetchImpl, kinds: ['video'] });
+  assert.deepEqual(videosOnly.files.map((f) => f.kind), ['video']);
   await assert.rejects(drive.listFolder('1FolderIdAbcdefg', { fetchImpl: async () => new Response('', { status: 302 }) }), (e) => e.code === 'drive_not_public');
 });
 
@@ -185,4 +205,53 @@ test('validation, scope, cancel and retry', async () => {
   assert.equal(again.status, 'done', again.error);
   video.deleteJob(user, j.id);
   assert.equal(gen.getRun(user, again.run_id).status, 'review', 'deleting the job keeps its draft');
+});
+
+test('photos from Google Drive and uploads: JPG originals, HEIC via Drive\'s rendition, private files refused', async () => {
+  const jpg = await drive.importDriveFile(user.id, { id: '1DriveJpegAbcde', name: 'shot.jpg', kind: 'image' });
+  assert.equal(jpg.type, 'image');
+  assert.equal(jpg.original_name, 'shot.jpg');
+  assert.equal(calls.filter((c) => c.id === '1DriveJpegAbcde').map((c) => c.kind).join(), 'drive-download', 'a JPEG comes as the original');
+  const heic = await drive.importDriveFile(user.id, { id: '1DrivePhotoAbc', name: 'cover.HEIC', kind: 'image' });
+  assert.equal(heic.type, 'image');
+  assert.deepEqual(calls.filter((c) => c.id === '1DrivePhotoAbc').map((c) => c.kind), ['drive-thumb'], 'HEIC goes straight to the JPEG rendition');
+  await assert.rejects(drive.importDriveFile(user.id, { id: '1DrivePrivateAb', name: '', kind: null }), (e) => e.code === 'drive_not_public');
+  await assert.rejects(drive.importDriveFile(user.id, { id: '1DriveJpegAbcde', name: 'x.jpg', kind: 'image' }, { kinds: ['video'] }), (e) => e.code === 'drive_wrong_kind');
+
+  // The Media Library endpoints: resolve, then one file per request.
+  const r = await http('POST', '/media/drive/resolve', { links: ['https://drive.google.com/drive/folders/1DriveFolderAbcd'] });
+  assert.equal(r.status, 200);
+  const resolved = await r.json();
+  assert.deepEqual(resolved.files.map((f) => f.kind), ['video', 'image', 'video']);
+  const imp = await http('POST', '/media/drive/import', resolved.files[1]);
+  assert.equal(imp.status, 201);
+  const m = await imp.json();
+  assert.equal(m.type, 'image'); assert.equal(m.in_library, true); assert.equal(m.original_name, 'cover.HEIC');
+  assert.equal((await http('POST', '/media/drive/import', { id: '../../etc' })).status, 400);
+  assert.equal((await http('POST', '/media/drive/resolve', { links: [] })).status, 400);
+});
+
+test('a reel from photos and a clip; Drive folders resume after a failed download', async () => {
+  const still = await media.saveBuffer(user.id, photo, { inLibrary: false, originalName: 'still.jpg' });
+  const mixed = await finish(video.createJob(user, body({ clip_media_ids: [still.id, talk.id] })));
+  assert.equal(mixed.status, 'done', mixed.error);
+  const p = await probe(one('SELECT path FROM media WHERE id=?', mixed.output.id).path);
+  assert.equal(p.width, 1080); assert.equal(p.height, 1920);
+  const planned = calls.filter((c) => c.kind === 'chat').at(-1);
+  assert.match(JSON.stringify(planned.body), /photo \(item 1\), still image shown with a slow zoom/, 'the editor is told which shots are photos');
+
+  driveFlaky = true;
+  const before = calls.filter((c) => c.kind === 'drive-download').length;
+  const j = video.createJob(user, body({ clip_media_ids: [], drive_links: ['https://drive.google.com/drive/folders/1DriveFolderAbcd'] }));
+  const failed = await finish(j);
+  assert.equal(failed.status, 'failed', 'the third file failed to download');
+  assert.equal(failed.clip_media_ids.length, 2, 'the two files before it were imported');
+  assert.equal(failed.drive_links.length, 1, 'the failed file stays queued');
+  video.retryJob(user, j.id);
+  const done = await finish(j);
+  assert.equal(done.status, 'done', done.error);
+  assert.equal(done.clip_media_ids.length, 3);
+  assert.deepEqual(done.drive_links, []);
+  const downloads = calls.filter((c) => c.kind === 'drive-download').slice(before).map((c) => c.id);
+  assert.deepEqual(downloads, ['1DriveVideoAbc', '1DriveFlakyAbc', '1DriveFlakyAbc'], 'nothing downloaded twice except the file that failed');
 });

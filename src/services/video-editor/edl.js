@@ -34,7 +34,7 @@ export const edlSchema = {
 
 export function editorSystem({ target, languageClause, brandContext, hasMusic, subtitles }) {
   return `You are a senior short-form video editor making one Instagram Reel / TikTok from raw clips.
-Each numbered image is the key frame of one candidate SHOT; the list below gives each shot's clip, time range, how much of it has sound, and any words spoken in it.
+Each numbered image is the key frame of one candidate SHOT (a moment of a video clip, or a photo that will be shown with a slow zoom); the list below gives each shot's clip, time range, how much of it has sound, and any words spoken in it.
 Build the strongest ${target}-second vertical video (total of chosen pieces within ±10%):
 - First 2 seconds decide everything: open on the most striking, energetic or curious shot, not an establishing shot.
 - Then tell a clear mini-story: hook → context → best moments → payoff/ending. Every shot must earn its place; vary framing and subject, never repeat near-identical shots.
@@ -54,6 +54,7 @@ Return only the JSON object.`;
 export function editorPrompt({ brief, candidates, words }) {
   const lines = candidates.map((c) => {
     const said = words.filter((w) => w.clip === c.clip && (w.start + w.end) / 2 >= c.start && (w.start + w.end) / 2 < c.end).map((w) => w.word).join(' ');
+    if (c.photo) return `Shot ${c.id}: photo (item ${c.clip + 1}), still image shown with a slow zoom; use 1.5–${(c.end - c.start).toFixed(0)} s`;
     return `Shot ${c.id}: clip ${c.clip + 1}, ${c.start.toFixed(1)}–${c.end.toFixed(1)} s (${(c.end - c.start).toFixed(1)} s), sound ${Math.round(c.sound * 100)}%${said ? `, says: "${said.slice(0, 300)}"` : ''}`;
   });
   return `BRIEF FROM THE OWNER:\n${brief || '(no brief: make the best reel these clips allow)'}\n\nSHOTS (image N = Shot N):\n${lines.join('\n')}`;
@@ -99,7 +100,7 @@ export function heuristicEdl(candidates, { target, brief = '' }) {
   let total = 0;
   for (const c of order) {
     if (total >= target) break;
-    const len = Math.min(c.end - c.start, c.sound >= 0.5 ? MAX_SEG : 2.5);
+    const len = Math.min(c.end - c.start, c.sound >= 0.5 ? MAX_SEG : c.photo ? 3 : 2.5);
     segments.push({ clip: c.clip, start: c.start, end: +(c.start + len).toFixed(3), overlay: '', transition: segments.length ? 'cut' : 'cut', voice: c.sound });
     total += len;
   }

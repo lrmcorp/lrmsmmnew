@@ -31,7 +31,10 @@ const quotePath = (p) => p.replace(/\\/g, '/').replace(/([:'\[\],;])/g, '\\$1');
 export function buildRender({ segments, music = null, assFile, output, progress = true }) {
   const n = segments.length;
   const args = ['-hide_banner', '-y', '-nostats'];
-  for (const s of segments) args.push('-ss', r3(s.start), '-t', r3(s.end - s.start), '-i', s.file);
+  for (const s of segments) {
+    if (s.image) args.push('-loop', '1', '-framerate', '30', '-t', r3(s.end - s.start), '-i', s.file);
+    else args.push('-ss', r3(s.start), '-t', r3(s.end - s.start), '-i', s.file);
+  }
   if (music) args.push('-stream_loop', '-1', '-ss', r3(music.offset || 0), '-i', music.file);
   const f = [];
   const durations = segments.map((s) => s.end - s.start);
@@ -40,13 +43,17 @@ export function buildRender({ segments, music = null, assFile, output, progress 
     const grade = 'eq=contrast=1.05:saturation=1.10:gamma=0.98';
     const tail = `setsar=1,format=yuv420p,trim=duration=${d},setpts=PTS-STARTPTS`;
     const aspect = s.width && s.height ? s.width / s.height : 9 / 16;
+    // Photos get a slow push in (even shots) or pull out (odd shots), applied
+    // after framing at double resolution so the zoom does not judder.
+    const frames = Math.max(1, Math.round(durations[i] * 30));
+    const zoom = s.image ? `,scale=${W * 2}:${H * 2},zoompan=z='${i % 2 ? `1.08-0.08*on/${frames}` : `1+0.08*on/${frames}`}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=30` : '';
     if (aspect <= 0.8) {
-      f.push(`[${i}:v]fps=30,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${grade},${tail}[v${i}]`);
+      f.push(`[${i}:v]fps=30,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${grade}${zoom},${tail}[v${i}]`);
     } else {
       f.push(`[${i}:v]fps=30,split[b${i}][f${i}]`);
       f.push(`[b${i}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=14,eq=brightness=-0.10:saturation=1.15,scale=${W}:${H}[bg${i}]`);
       f.push(`[f${i}]scale=${W}:${H}:force_original_aspect_ratio=decrease,${grade}[fg${i}]`);
-      f.push(`[bg${i}][fg${i}]overlay=(W-w)/2:(H-h)/2,${tail}[v${i}]`);
+      f.push(`[bg${i}][fg${i}]overlay=(W-w)/2:(H-h)/2${zoom},${tail}[v${i}]`);
     }
     // Clips without much sound sit lower under music; a clip without audio gets silence.
     const vol = music ? (s.voice >= 0.5 ? 1 : 0.35) : 1;

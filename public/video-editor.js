@@ -9,13 +9,13 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
   // ---------- form ----------
   const account = h('select', { 'aria-label': 'Account' }, accounts.map((a) => h('option', { value: a.id }, '@' + (a.username || a.name || a.id))));
   const brief = h('textarea', { rows: 3, maxlength: 4000, placeholder: 'What is this video about? e.g. "Opening day of our new Reformer studio: energetic, show the space and the first class, end with booking link in bio."' });
-  const links = h('textarea', { rows: 2, placeholder: 'One Google Drive file or folder link per line (shared "Anyone with the link")' });
+  const links = h('textarea', { rows: 2, placeholder: 'One Google Drive file or folder link per line (shared "Anyone with the link"); photos and videos' });
   const length = h('select', { 'aria-label': 'Target length' }, [15, 30, 45, 60, 90].map((s) => h('option', { value: s, ...(s === 30 ? { selected: true } : {}) }, `${s} seconds`)));
   const language = h('select', { 'aria-label': 'Text language' }, [['id', 'Bahasa Indonesia'], ['en', 'English'], ['mixed', 'Mixed ID/EN']].map(([v, l]) => h('option', { value: v }, l)));
   const subtitles = h('input', { type: 'checkbox' });
   const musicSelect = h('select', { 'aria-label': 'Music' });
   const clipList = h('div', { class: 've-clips' });
-  const clipInput = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,.mp4,.mov', multiple: true, class: 've-hidden', 'aria-label': 'Add video clips' });
+  const clipInput = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,image/jpeg,image/png,.mp4,.mov,.jpg,.jpeg,.png', multiple: true, class: 've-hidden', 'aria-label': 'Add photos and video clips' });
   const musicInput = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.aac,.wav', class: 've-hidden', 'aria-label': 'Upload music' });
   const submit = h('button', { class: 'btn primary', type: 'submit' }, icon('sparkles'), 'Create video');
 
@@ -28,14 +28,14 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
     clipList.replaceChildren(...clips.map((c, i) => {
       const bar = h('div', { class: 'progress' }, h('i', { style: { width: `${Math.round((c.media ? 1 : c.progress) * 100)}%` } }));
       return h('div', { class: 've-clip' + (c.error ? ' error' : '') },
-        icon('photograph'),
-        h('div', { class: 've-clip-name' }, h('strong', {}, c.file.name), h('span', { class: 'muted' }, c.error ? c.error : c.media ? `${Math.round((c.media.duration_ms || 0) / 1000)} s · ready` : `Uploading ${Math.round(c.progress * 100)}%`), c.media || c.error ? null : bar),
+        icon(/^image\//.test(c.file.type) ? 'photograph' : 'film'),
+        h('div', { class: 've-clip-name' }, h('strong', {}, c.file.name), h('span', { class: 'muted' }, c.error ? c.error : c.media ? (c.media.type === 'image' ? 'Photo · ready' : `${Math.round((c.media.duration_ms || 0) / 1000)} s · ready`) : `Uploading ${Math.round(c.progress * 100)}%`), c.media || c.error ? null : bar),
         h('button', { type: 'button', class: 'btn sm ghost', 'aria-label': `Remove ${c.file.name}`, onclick: () => { clips.splice(i, 1); drawClips(); } }, icon('x')));
     }));
   }
   async function addClips(files) {
     for (const file of files) {
-      if (clips.length >= 12) { toast('Up to 12 clips per video.', true); break; }
+      if (clips.length >= 30) { toast('Up to 30 photos and clips per video.', true); break; }
       const c = { file, media: null, progress: 0, error: null };
       clips.push(c); drawClips();
       try { c.media = await uploadFile(file, { inLibrary: false, onProgress: (p) => { c.progress = p; if (!disposed) drawClips(); } }); }
@@ -62,7 +62,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
     if (clips.some((c) => !c.media && !c.error)) return toast('Wait until every clip has finished uploading.', true);
     const ids = clips.filter((c) => c.media).map((c) => c.media.id);
     const driveLinks = links.value.split(/\s+/).map((s) => s.trim()).filter(Boolean);
-    if (!ids.length && !driveLinks.length) return toast('Add at least one clip or Google Drive link.', true);
+    if (!ids.length && !driveLinks.length) return toast('Add at least one photo, clip or Google Drive link.', true);
     const cost = subtitles.checked ? 'Your AI agents plan the edit, and OpenAI transcribes the speech for subtitles (your own API keys).' : 'Your AI agents plan the edit (your own API keys or plan).';
     const ok = await new Promise((resolve) => {
       let settled = false;
@@ -84,8 +84,8 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
   } },
   h('h2', {}, icon('upload'), 'New video'),
   h('label', { class: 'field' }, 'Account', account),
-  h('div', { class: 'field' }, h('span', {}, 'Raw clips (MP4 or MOV, up to 12)'), clipList,
-    h('button', { type: 'button', class: 'btn', onclick: () => clipInput.click() }, icon('plus'), 'Add clips'), clipInput),
+  h('div', { class: 'field' }, h('span', {}, 'Photos and video clips (JPG, PNG, MP4, MOV; up to 30)'), clipList,
+    h('button', { type: 'button', class: 'btn', onclick: () => clipInput.click() }, icon('plus'), 'Add photos or clips'), clipInput),
   h('label', { class: 'field' }, 'Or Google Drive links', links),
   h('label', { class: 'field' }, 'Brief (optional, recommended)', brief),
   h('div', { class: 've-row' },
@@ -119,7 +119,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
       h('div', { class: 'row' }, acts));
   }
   function drawJobs() {
-    jobsBox.replaceChildren(...(state.jobs.length ? state.jobs.map(jobCard) : [h('div', { class: 'empty' }, 'No videos yet. Add clips above and press Create video.')]));
+    jobsBox.replaceChildren(...(state.jobs.length ? state.jobs.map(jobCard) : [h('div', { class: 'empty' }, 'No videos yet. Add photos or clips above and press Create video.')]));
   }
   async function refresh() {
     try { state.jobs = (await api('GET', '/v1/video-jobs')).data; } catch { return; }
@@ -130,7 +130,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
   }
 
   const view = h('div', {},
-    pagehead('Video Editor', 'Upload raw clips or paste Google Drive links. LRMsmm picks the best moments, cuts them to the beat, adds text and subtitles, and puts one 1080×1920 reel in Drafts.'),
+    pagehead('Video Editor', 'Upload photos and raw clips, or paste Google Drive links. LRMsmm picks the best moments, gives photos a slow zoom, cuts them to the beat, adds text and subtitles, and puts one 1080×1920 reel in Drafts.'),
     accounts.length ? h('div', { class: 've-layout' }, form, h('section', { class: 've-side', 'aria-label': 'Videos' }, h('h2', {}, 'Your videos'), jobsBox))
       : h('div', { class: 'panel empty' }, 'Connect or get access to an Instagram account first.'));
   api('GET', '/v1/video-music').then((r) => { state.music = r.data; drawMusic(); }).catch(() => {});
