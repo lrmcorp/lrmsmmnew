@@ -478,6 +478,18 @@ plaintext fallback, correct PKCE and refresh rotation, HMAC verification done on
 the raw body with `timingSafeEqual`, and paid generation reachable only with a
 session and the caller's own provider key.
 
+### Public Privacy Policy and Terms pages: 2026-12-14
+
+Meta will not switch an app to Live without a reachable Privacy Policy URL, and
+Instagram messaging webhooks need a Live app. Production had none
+(`/privacy` returned "Cannot GET"). `src/routes/metaCallbacks.js` now serves
+`/privacy` and `/terms` (no sign-in, no data; operator name and contact email
+from `PRIVACY_OPERATOR` / `PRIVACY_CONTACT_EMAIL`). Verified state on 2026-12-14
+before this change: all 8 active Instagram accounts sync with status `empty`
+(0 conversations, a successful call), webhook stats `received: 0`, Threads
+OAuth redirects with the configured app and `/connect/threads/callback`, and
+0 Threads accounts connected. Covered by one e2e step; not yet deployed.
+
 ### An empty DM inbox was diagnosed as a permission failure three times: 2026-11-03
 
 After the paging release the inbox was still empty on two live accounts, and

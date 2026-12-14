@@ -753,6 +753,15 @@ await step('Meta data-deletion callback (signed_request) disconnects account', a
 });
 
 
+await step('Public Privacy Policy and Terms pages for Meta app settings', async () => {
+  for (const [p, re] of [['/privacy', /Privacy Policy/], ['/terms', /Terms of Service/]]) {
+    const r = await fetch(`${B}${p}`);
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), re);
+  }
+});
+
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
