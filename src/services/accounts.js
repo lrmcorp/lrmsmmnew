@@ -85,6 +85,7 @@ export async function finishConnect(platform, code, st) {
          followers_count=COALESCE(?, followers_count), updated_at=? WHERE id=?`,
       profile.username, profile.name, profile.avatarUrl, encrypt(accessToken), exp, now(), profile.followers, now(), existing.id);
     assignIfRep(s.userId, existing.id);
+    await subscribeAccountWebhooks(one('SELECT * FROM accounts WHERE id=?', existing.id));
     return { account: publicAccount(one('SELECT * FROM accounts WHERE id=?', existing.id)), returnTo: s.returnTo, reconnected: true, userId: s.userId };
   }
   const aid = id(platform === 'instagram' ? 'ig' : 'th');
@@ -92,7 +93,37 @@ export async function finishConnect(platform, code, st) {
        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
     aid, platform, profile.platformUserId, profile.username, profile.name, profile.avatarUrl, encrypt(accessToken), exp, now(), profile.followers, s.userId);
   assignIfRep(s.userId, aid);
+  await subscribeAccountWebhooks(one('SELECT * FROM accounts WHERE id=?', aid));
   return { account: publicAccount(one('SELECT * FROM accounts WHERE id=?', aid)), returnTo: s.returnTo, reconnected: false, userId: s.userId };
+}
+
+// Best effort: a connection must never fail because the webhook subscription
+// did not. The outcome is kept so the owner can see which accounts still poll.
+const webhookKey = (accountId) => `webhook-sub:${accountId}`;
+export async function subscribeAccountWebhooks(account) {
+  if (account.platform !== 'instagram' || account.status !== 'active') return null;
+  let result;
+  try {
+    const r = await ig.subscribeWebhooks(tokenOf(account));
+    result = { status: r.success ? 'subscribed' : 'failed', fields: r.fields, at: now() };
+  } catch (e) {
+    result = { status: 'failed', code: e.code || 'platform_error', message: String(e.message || '').slice(0, 300), at: now() };
+  }
+  kvSet(webhookKey(account.id), JSON.stringify(result));
+  return result;
+}
+export function webhookSubscriptions() {
+  return all("SELECT id, username, status FROM accounts WHERE platform='instagram' AND status!='disconnected' ORDER BY username").map((a) => {
+    const raw = kvGet(webhookKey(a.id));
+    return { account_id: a.id, username: a.username, ...(raw ? JSON.parse(raw) : { status: 'never' }) };
+  });
+}
+export async function subscribeAllWebhooks() {
+  const out = [];
+  for (const a of all("SELECT * FROM accounts WHERE platform='instagram' AND status='active' ORDER BY username")) {
+    out.push({ account_id: a.id, username: a.username, ...(await subscribeAccountWebhooks(a)) });
+  }
+  return out;
 }
 
 function assignIfRep(userId, accountId) {

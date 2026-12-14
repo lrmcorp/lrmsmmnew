@@ -186,6 +186,11 @@ export function mockRouter() {
         const more = from + limit < rows.length;
         res.json({ data: page.map((m) => mockMessage(conv, m)), ...(more ? { paging: { cursors: { after: String(from + limit) }, next: pageUrl(plat, req, `/${req.params.id}/messages`, { limit, after: from + limit }) } } : {}) });
       });
+      r.post(`${base}/me/subscribed_apps`, (req, res) => {
+        const u = auth(req, res); if (!u) return;
+        if (!String(req.body.subscribed_fields || '').split(',').includes('messages')) return metaError(res, 100, 'subscribed_fields is required');
+        res.json({ success: true });
+      });
       r.post(`${base}/:uid/messages`, (req, res) => {
         const u = auth(req, res); if (!u) return;
         const rec = typeof req.body.recipient === 'string' ? JSON.parse(req.body.recipient) : req.body.recipient;
