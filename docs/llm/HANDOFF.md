@@ -478,6 +478,29 @@ plaintext fallback, correct PKCE and refresh rotation, HMAC verification done on
 the raw body with `timingSafeEqual`, and paid generation reachable only with a
 session and the caller's own provider key.
 
+### Public Privacy Policy and Terms pages: 2026-12-14
+
+Meta will not switch an app to Live without a reachable Privacy Policy URL, and
+Instagram messaging webhooks need a Live app. Production had none
+(`/privacy` returned "Cannot GET"). `src/routes/metaCallbacks.js` now serves
+`/privacy` and `/terms` (no sign-in, no data; operator name and contact email
+from `PRIVACY_OPERATOR` / `PRIVACY_CONTACT_EMAIL`). Verified state on 2026-12-14
+before this change: all 8 active Instagram accounts sync with status `empty`
+(0 conversations, a successful call), webhook stats `received: 0`, Threads
+OAuth redirects with the configured app and `/connect/threads/callback`, and
+0 Threads accounts connected. Covered by one e2e step; not yet deployed.
+
+Same release: Instagram Login webhooks reach an account only after
+`POST /me/subscribed_apps` with that account's token, and nothing called it,
+so webhook stats stayed at 0 even with the callback configured.
+`finishConnect` now subscribes `messages,comments` best-effort (a failure never
+fails the connection) and records the outcome under `webhook-sub:<account>`.
+Owner-only `GET /v1/admin/webhooks` lists it; `POST /v1/admin/webhooks/subscribe`
+re-runs it for every active Instagram account, for accounts connected before
+this release. Meta still sends nothing until the app is Live, and DMs from
+people without an app role still need Advanced Access for
+`instagram_business_manage_messages`. Verified only against the mock.
+
 ### An empty DM inbox was diagnosed as a permission failure three times: 2026-11-03
 
 After the paging release the inbox was still empty on two live accounts, and

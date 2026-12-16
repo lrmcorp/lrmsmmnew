@@ -33,6 +33,15 @@ export async function refreshToken(token) {
   return { accessToken: r.access_token, expiresIn: r.expires_in };
 }
 
+// Webhooks for an Instagram Login app reach an account only after it is
+// subscribed through its own token. Configuring the callback in the App
+// Dashboard is not enough on its own.
+export const WEBHOOK_FIELDS = ['messages', 'comments'];
+export async function subscribeWebhooks(token, fields = WEBHOOK_FIELDS) {
+  const r = await gpost(G('/me/subscribed_apps'), { subscribed_fields: fields.join(','), access_token: token });
+  return { success: r.success === true, fields };
+}
+
 export async function me(token) {
   const r = await gget(G('/me'), { fields: 'user_id,username,name,profile_picture_url,followers_count,account_type', access_token: token });
   return { platformUserId: String(r.user_id || r.id), username: r.username, name: r.name, avatarUrl: r.profile_picture_url, followers: r.followers_count ?? null };

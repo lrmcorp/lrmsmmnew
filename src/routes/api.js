@@ -526,6 +526,14 @@ api.get('/admin/failed-posts', requireOwner, (req, res) => res.json({
              FROM post_targets t JOIN posts p ON p.id=t.post_id LEFT JOIN accounts a ON a.id=t.account_id
              WHERE t.status='failed' AND p.removed_at IS NULL ORDER BY p.updated_at DESC LIMIT ?`, Math.min(Number(req.query.limit) || 50, 200)),
 }));
+// Instagram webhook subscriptions: see which accounts receive real-time DMs and
+// comments, and subscribe the existing ones after the Meta app is configured.
+api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats }));
+api.post('/admin/webhooks/subscribe', W, requireOwner, async (req, res) => {
+  const data = await accounts.subscribeAllWebhooks();
+  audit(req.auth, 'webhooks.subscribe', 'account', null, { accounts: data.length, failed: data.filter((d) => d.status !== 'subscribed').length });
+  res.json({ data });
+});
 api.get('/admin/overview', requireOwner, (_req, res) => res.json({
   users: one('SELECT COUNT(*) n FROM users').n,
   accounts: one("SELECT COUNT(*) n FROM accounts WHERE status!='disconnected'").n,

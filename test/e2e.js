@@ -753,6 +753,27 @@ await step('Meta data-deletion callback (signed_request) disconnects account', a
 });
 
 
+await step('Instagram webhook subscription: per account on connect, re-run by owner', async () => {
+  const before = (await http('GET', '/v1/admin/webhooks')).json.data;
+  assert.ok(before.length >= 1);
+  assert.ok(before.every((a) => ['subscribed', 'never', 'failed'].includes(a.status)));
+  const r = await http('POST', '/v1/admin/webhooks/subscribe');
+  assert.equal(r.status, 200);
+  assert.ok(r.json.data.length >= 1);
+  assert.ok(r.json.data.every((a) => a.status === 'subscribed'), JSON.stringify(r.json.data));
+  const after = (await http('GET', '/v1/admin/webhooks')).json.data;
+  assert.ok(after.filter((a) => a.status === 'subscribed').length >= r.json.data.length);
+});
+
+await step('Public Privacy Policy and Terms pages for Meta app settings', async () => {
+  for (const [p, re] of [['/privacy', /Privacy Policy/], ['/terms', /Terms of Service/]]) {
+    const r = await fetch(`${B}${p}`);
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), re);
+  }
+});
+
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
