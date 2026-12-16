@@ -28,6 +28,18 @@ handoff is for.
   API & AI panel, reported by the owner ("codex logged in"); not observed by an
   agent. Still unverified: a real model answer, whether each generator stage's
   JSON schema is satisfied, and image generation.
+- **Meta app Live preparation (2026-12-16):** merged the owner's branch
+  `meta-privacy-terms-pages` (public /privacy and /terms; Instagram accounts
+  subscribe to `messages`,`comments` webhooks on connect; Owner endpoints
+  GET/POST /v1/admin/webhooks). Added: /data-deletion now carries full
+  deletion instructions (still shows a Meta confirmation code's status);
+  `disconnect()` now also deletes conversations and direct messages, which
+  the Privacy Policy and deletion callback already promised (red against the
+  old code in `test/e2e.js`); an Owner panel on API & AI ("Instagram real-time
+  webhooks", Subscribe all accounts). App Review pack in
+  `docs/llm/meta-app-review/`. `PRIVACY_CONTACT_EMAIL`/`PRIVACY_OPERATOR` and
+  `WEBHOOK_VERIFY_TOKEN` must be set in the server `.env` by the owner (no
+  server access from the build session); .env is read at container creation.
 - **Photos and Google Drive import (2026-12-14):** Media Library has "Import
   from Google Drive" (photos JPG/PNG/HEIC/WEBP and videos, files or folders);
   the Video Editor accepts photos (uploads and Drive) as slow-zoom stills, up

@@ -1,0 +1,55 @@
+1
+00:00:00,000 --> 00:00:09,500
+LRMsmm is an internal tool for managing our own Instagram professional accounts.
+
+2
+00:00:10,000 --> 00:00:19,500
+We connect an Instagram professional account with Instagram Login.
+
+3
+00:00:20,000 --> 00:00:29,500
+The account owner signs in to Instagram.
+
+4
+00:00:30,000 --> 00:00:44,500
+The owner grants instagram_business_manage_messages and instagram_business_manage_comments.
+
+5
+00:00:45,000 --> 00:00:54,500
+The account is connected.
+
+6
+00:00:55,000 --> 00:01:09,500
+instagram_business_manage_messages: incoming direct messages appear in the shared inbox.
+
+7
+00:01:10,000 --> 00:01:19,500
+The team member opens a customer's message.
+
+8
+00:01:20,000 --> 00:01:34,500
+A team member writes and sends a reply. LRMsmm never sends automated messages.
+
+9
+00:01:35,000 --> 00:01:44,500
+The customer receives the reply in Instagram.
+
+10
+00:01:45,000 --> 00:01:54,500
+instagram_business_manage_comments: comments on our posts are listed here.
+
+11
+00:01:55,000 --> 00:02:09,500
+A team member replies to a comment.
+
+12
+00:02:10,000 --> 00:02:19,500
+The reply is visible on Instagram.
+
+13
+00:02:20,000 --> 00:02:29,500
+Spam or abusive comments can be hidden.
+
+14
+00:02:30,000 --> 00:02:40,000
+Data is deleted when the account is disconnected or on Meta's deletion request.

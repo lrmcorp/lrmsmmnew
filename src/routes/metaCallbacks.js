@@ -61,9 +61,23 @@ metaCb.get('/terms', (_req, res) => res.type('html').send(page('Terms of Service
 <p>Users must follow the Instagram and Threads terms and community guidelines when publishing or replying through LRMsmm. Access can be withdrawn by the owner at any time.</p>
 <p>The service is provided as is for internal use. See the <a href="/privacy">Privacy Policy</a> for how data is handled.</p>
 ${contact()}`)));
+// Data Deletion Instructions URL (Meta App settings > Basic) and the status
+// page Meta's deletion callback links to with ?code=.
 metaCb.get('/data-deletion', (req, res) => {
-  const r = req.query.code ? kvGet(`deletion:${req.query.code}`) : null;
+  const r = req.query.code ? kvGet(`deletion:${String(req.query.code).slice(0, 64)}`) : null;
   const d = r && JSON.parse(r);
-  res.type('html').send(`<!doctype html><meta name=viewport content="width=device-width"><link rel=stylesheet href="/app.css"><body class="center-page"><div class="card"><h1>Data deletion</h1>
-  <p>${d ? `Request from ${d.platform} received on ${new Date(d.at).toLocaleString('en-GB')}. Status: <b>completed</b> — account tokens, comments and statistics have been deleted.` : "Enter the Meta confirmation code in the URL (?code=...)."}</p></div>`);
+  const status = req.query.code
+    ? (d ? `<div class="ok-box"><p><b>Request received</b> from ${esc(d.platform === 'threads' ? 'Threads' : 'Instagram')} on ${esc(new Date(d.at).toLocaleString('en-GB', { timeZone: 'Asia/Jakarta' }))} WIB. Status: <b>completed</b>. The access token, direct messages, comments and statistics for that account have been deleted.</p></div>`
+      : '<div class="err-box"><p>No deletion request was found for this confirmation code.</p></div>')
+    : '';
+  res.type('html').send(page('Data Deletion', `<h1>Data Deletion Instructions</h1>${status}
+<p>LRMsmm is an internal social media management tool operated by ${operator()}. It stores data only for the Instagram and Threads accounts that their owners connect to it.</p>
+<h2>How to delete your data</h2>
+<ol>
+<li><b>Remove the app in Instagram or Threads.</b> In Instagram, open Settings &gt; Apps and websites (or Website permissions &gt; Apps and websites), choose LRM Sosmed and select Remove. In Threads, open Settings &gt; Account &gt; Website permissions. Meta then sends us a deletion request automatically and gives you a confirmation code; you can check its status on this page.</li>
+<li><b>Or ask us directly.</b> ${process.env.PRIVACY_CONTACT_EMAIL ? `Email <a href="mailto:${esc(process.env.PRIVACY_CONTACT_EMAIL)}">${esc(process.env.PRIVACY_CONTACT_EMAIL)}</a> from the address associated with the account, with the Instagram or Threads username.` : 'Contact the operator of this tool with the Instagram or Threads username.'} We complete the deletion within 30 days and confirm by email.</li>
+</ol>
+<h2>What is deleted</h2>
+<p>The stored access token (the connection is ended), direct messages and conversations, comments and replies, and account statistics. Scheduled posts that were not yet published are cancelled. Posts already published on Instagram or Threads are not removed from those platforms; delete them in the app if you wish.</p>
+<p>See the <a href="/privacy">Privacy Policy</a> for how data is handled.</p>`));
 });

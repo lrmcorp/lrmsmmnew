@@ -17,6 +17,7 @@ product UI defaults to English.
 | [RUNBOOK.md](RUNBOOK.md) | Isolated development/tests, deployment and troubleshooting |
 | [PLANS_BRIDGE.md](PLANS_BRIDGE.md) | "Your plans": the owner's ChatGPT subscription via the official Codex CLI |
 | [VIDEO_EDITOR.md](VIDEO_EDITOR.md) | Video Editor: raw clips or Drive links into one edited reel draft (ffmpeg pipeline) |
+| [meta-app-review/](meta-app-review/README.md) | Meta App Review pack: app settings URLs, permission texts, screencast script and English captions |
 | [NEXT_SESSION_PROMPT.md](NEXT_SESSION_PROMPT.md) | Copyable prompt for the next LLM session |
 
 Also read the root [AGENTS.md](../../AGENTS.md). For a page redesign, consult only

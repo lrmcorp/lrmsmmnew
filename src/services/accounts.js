@@ -139,6 +139,10 @@ export function disconnect(accountId) {
   run("UPDATE accounts SET status='disconnected', token_enc='', updated_at=? WHERE id=?", now(), a.id);
   run('DELETE FROM comments WHERE account_id=?', a.id);
   run('DELETE FROM insights_daily WHERE account_id=?', a.id);
+  // Direct messages too, as the Privacy Policy and the Meta data-deletion
+  // callback promise: messages go with their conversations (ON DELETE CASCADE).
+  run('DELETE FROM conversations WHERE account_id=?', a.id);
+  for (const k of [`messages-sync:${a.id}`, `messages-backfill:${a.id}`, `webhook-sub:${a.id}`]) run('DELETE FROM kv WHERE k=?', k);
 }
 
 export function markExpired(accountId, message) {
