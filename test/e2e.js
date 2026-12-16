@@ -741,6 +741,9 @@ await step('disconnect account cancels its pending posts', async () => {
 });
 
 await step('Meta data-deletion callback (signed_request) disconnects account', async () => {
+  // Direct messages must go too: the Privacy Policy and the deletion page say so.
+  const dmsBefore = one('SELECT COUNT(*) n FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.account_id=?', ig.id).n;
+  assert.ok(dmsBefore >= 1, 'the fixture account has direct messages to delete');
   const payload = Buffer.from(JSON.stringify({ algorithm: 'HMAC-SHA256', user_id: ig.platform_user_id, issued_at: Date.now() / 1000 })).toString('base64url');
   const sig = crypto.createHmac('sha256', 'mock-ig-secret').update(payload).digest('base64url');
   const bad = await fetch(`${B}/meta/instagram/delete`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `signed_request=xx.${payload}` });
@@ -750,6 +753,31 @@ await step('Meta data-deletion callback (signed_request) disconnects account', a
   assert.ok(!(await http('GET', '/v1/accounts')).json.data.some((a) => a.id === ig.id));
   const page = await fetch(r.url).then((x) => x.text());
   assert.match(page, /completed/);
+  assert.equal(one('SELECT COUNT(*) n FROM conversations WHERE account_id=?', ig.id).n, 0, 'conversations deleted');
+  assert.equal(one('SELECT COUNT(*) n FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.account_id=?', ig.id).n, 0, 'direct messages deleted');
+});
+
+
+await step('Instagram webhook subscription: per account on connect, re-run by owner', async () => {
+  const before = (await http('GET', '/v1/admin/webhooks')).json.data;
+  assert.ok(before.length >= 1);
+  assert.ok(before.every((a) => ['subscribed', 'never', 'failed'].includes(a.status)));
+  const r = await http('POST', '/v1/admin/webhooks/subscribe');
+  assert.equal(r.status, 200);
+  assert.ok(r.json.data.length >= 1);
+  assert.ok(r.json.data.every((a) => a.status === 'subscribed'), JSON.stringify(r.json.data));
+  const after = (await http('GET', '/v1/admin/webhooks')).json.data;
+  assert.ok(after.filter((a) => a.status === 'subscribed').length >= r.json.data.length);
+});
+
+await step('Public Privacy Policy and Terms pages for Meta app settings', async () => {
+  for (const [p, re] of [['/privacy', /Privacy Policy/], ['/terms', /Terms of Service/], ['/data-deletion', /Data Deletion Instructions[\s\S]*Apps and websites[\s\S]*What is deleted/]]) {
+    const r = await fetch(`${B}${p}`);
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), re);
+  }
+  assert.match(await fetch(`${B}/data-deletion?code=unknown`).then((x) => x.text()), /No deletion request was found/);
+  assert.ok(!/<script/i.test(await fetch(`${B}/data-deletion?code=%3Cscript%3E`).then((x) => x.text())), 'the code is never echoed as markup');
 });
 
 

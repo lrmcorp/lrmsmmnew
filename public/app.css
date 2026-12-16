@@ -638,3 +638,10 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .di-list li.skipped { opacity: .7; }
 .di-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .di-list li > .small { text-align: right; overflow-wrap: anywhere; }
+.ok-box { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; border-radius: var(--r-xl, 12px); padding: .5rem .75rem; font-size: .875rem; }
+.wh-panel { display: flex; flex-direction: column; gap: .75rem; margin-bottom: 1.25rem; }
+.wh-list { display: flex; flex-direction: column; gap: .375rem; }
+.wh-row { display: grid; grid-template-columns: minmax(0, 12rem) auto minmax(0, 1fr); gap: .75rem; align-items: center; overflow-wrap: anywhere; }
+.wh-subscribed { background: #dcfce7; color: #166534; }
+.wh-failed { background: #fee2e2; color: #991b1b; }
+@media (max-width: 600px) { .wh-row { grid-template-columns: minmax(0, 1fr) auto; } .wh-row > .small { grid-column: 1 / -1; } }

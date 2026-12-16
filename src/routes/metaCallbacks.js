@@ -7,6 +7,7 @@ import { disconnect } from '../services/accounts.js';
 import { randomToken } from '../util.js';
 
 export const metaCb = express.Router();
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 metaCb.use(express.urlencoded({ extended: false }));
 
 function parseSignedRequest(sr, secret) {
@@ -38,9 +39,45 @@ for (const p of ['instagram', 'threads']) {
   metaCb.post(`/meta/${p}/uninstall`, handle(p, 'uninstall'));
   metaCb.post(`/meta/${p}/delete`, handle(p, 'delete'));
 }
+// Public Privacy Policy and Terms pages. Meta requires a reachable Privacy Policy
+// URL (and accepts a Terms URL) in App settings > Basic before an app can be
+// switched to Live, which Instagram messaging webhooks need. No sign-in, no data.
+const operator = () => esc(process.env.PRIVACY_OPERATOR || 'Liando Reyfort Management');
+const contact = () => (process.env.PRIVACY_CONTACT_EMAIL ? `<p>Contact: <a href="mailto:${esc(process.env.PRIVACY_CONTACT_EMAIL)}">${esc(process.env.PRIVACY_CONTACT_EMAIL)}</a></p>` : '');
+const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name=viewport content="width=device-width"><title>${title} · LRMsmm</title><link rel=stylesheet href="/app.css"><body class="center-page"><div class="card">${body}</div></body></html>`;
+metaCb.get('/privacy', (_req, res) => res.type('html').send(page('Privacy Policy', `<h1>Privacy Policy</h1>
+<p>LRMsmm is an internal social media management tool operated by ${operator()} for its own Instagram and Threads accounts. It is not offered to the public.</p>
+<h2>What we access</h2>
+<p>When an account owner connects an Instagram professional account or a Threads account, LRMsmm receives an access token and, within the permissions the owner grants, profile details, posts, comments, replies, insights and Instagram direct messages sent to that account.</p>
+<h2>How we use it</h2>
+<p>The data is used only to publish and schedule the account owner's posts, to show and answer comments, replies and direct messages, and to report account statistics to the owner's team. It is not sold, used for advertising or shared with third parties, except service providers that host the application.</p>
+<h2>Storage and retention</h2>
+<p>Access tokens are stored encrypted. Messages, comments and statistics are kept while the account stays connected and are deleted when the account is disconnected or when a data deletion request is received from Meta.</p>
+<h2>Your choices</h2>
+<p>You can remove LRMsmm's access at any time in Instagram or Threads settings under apps and websites. Meta then sends a deletion request, and the status can be checked at <a href="/data-deletion">/data-deletion</a>.</p>
+${contact()}`)));
+metaCb.get('/terms', (_req, res) => res.type('html').send(page('Terms of Service', `<h1>Terms of Service</h1>
+<p>LRMsmm is an internal tool of ${operator()}. Only people invited by its owner may sign in, and only for the social media accounts assigned to them.</p>
+<p>Users must follow the Instagram and Threads terms and community guidelines when publishing or replying through LRMsmm. Access can be withdrawn by the owner at any time.</p>
+<p>The service is provided as is for internal use. See the <a href="/privacy">Privacy Policy</a> for how data is handled.</p>
+${contact()}`)));
+// Data Deletion Instructions URL (Meta App settings > Basic) and the status
+// page Meta's deletion callback links to with ?code=.
 metaCb.get('/data-deletion', (req, res) => {
-  const r = req.query.code ? kvGet(`deletion:${req.query.code}`) : null;
+  const r = req.query.code ? kvGet(`deletion:${String(req.query.code).slice(0, 64)}`) : null;
   const d = r && JSON.parse(r);
-  res.type('html').send(`<!doctype html><meta name=viewport content="width=device-width"><link rel=stylesheet href="/app.css"><body class="center-page"><div class="card"><h1>Data deletion</h1>
-  <p>${d ? `Request from ${d.platform} received on ${new Date(d.at).toLocaleString('en-GB')}. Status: <b>completed</b> — account tokens, comments and statistics have been deleted.` : "Enter the Meta confirmation code in the URL (?code=...)."}</p></div>`);
+  const status = req.query.code
+    ? (d ? `<div class="ok-box"><p><b>Request received</b> from ${esc(d.platform === 'threads' ? 'Threads' : 'Instagram')} on ${esc(new Date(d.at).toLocaleString('en-GB', { timeZone: 'Asia/Jakarta' }))} WIB. Status: <b>completed</b>. The access token, direct messages, comments and statistics for that account have been deleted.</p></div>`
+      : '<div class="err-box"><p>No deletion request was found for this confirmation code.</p></div>')
+    : '';
+  res.type('html').send(page('Data Deletion', `<h1>Data Deletion Instructions</h1>${status}
+<p>LRMsmm is an internal social media management tool operated by ${operator()}. It stores data only for the Instagram and Threads accounts that their owners connect to it.</p>
+<h2>How to delete your data</h2>
+<ol>
+<li><b>Remove the app in Instagram or Threads.</b> In Instagram, open Settings &gt; Apps and websites (or Website permissions &gt; Apps and websites), choose LRM Sosmed and select Remove. In Threads, open Settings &gt; Account &gt; Website permissions. Meta then sends us a deletion request automatically and gives you a confirmation code; you can check its status on this page.</li>
+<li><b>Or ask us directly.</b> ${process.env.PRIVACY_CONTACT_EMAIL ? `Email <a href="mailto:${esc(process.env.PRIVACY_CONTACT_EMAIL)}">${esc(process.env.PRIVACY_CONTACT_EMAIL)}</a> from the address associated with the account, with the Instagram or Threads username.` : 'Contact the operator of this tool with the Instagram or Threads username.'} We complete the deletion within 30 days and confirm by email.</li>
+</ol>
+<h2>What is deleted</h2>
+<p>The stored access token (the connection is ended), direct messages and conversations, comments and replies, and account statistics. Scheduled posts that were not yet published are cancelled. Posts already published on Instagram or Threads are not removed from those platforms; delete them in the app if you wish.</p>
+<p>See the <a href="/privacy">Privacy Policy</a> for how data is handled.</p>`));
 });
