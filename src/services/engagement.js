@@ -1,5 +1,5 @@
 // Comments inbox + insights (sync from platforms, reply/hide, metrics).
-import { one, all, run, id, now } from '../db.js';
+import { one, all, run, id, now, kvGet, kvSet } from '../db.js';
 import { err, parseJSON } from '../util.js';
 import { clients, tokenOf, markExpired, getAccount } from './accounts.js';
 import { assertAccount, scopeSql } from './scope.js';
@@ -41,6 +41,41 @@ export async function syncAccountComments(acc) {
     }
   }
   if (fresh) emit('comment.new', { account_id: acc.id, count: fresh });
+  return n;
+}
+
+// Every minute, cheaply: one call per Instagram account lists its recent posts
+// with their comment counts, and comments are fetched only for posts whose
+// count changed since the last look (or that report no count). The full sweep
+// above still runs every 10 minutes and catches anything this skips, such as
+// older published posts or an edited comment. Polling stands in for webhooks
+// while the Meta app cannot go Live.
+const countsKey = (accountId) => `comment-counts:${accountId}`;
+export async function syncRecentComments() {
+  let n = 0;
+  for (const acc of all("SELECT * FROM accounts WHERE status='active' AND platform='instagram'")) {
+    const token = tokenOf(acc);
+    let media;
+    try { media = await clients.instagram.recentMedia(acc.platform_user_id, token, 15); }
+    catch (e) { if (e.code === 'account_expired') markExpired(acc.id, e.message); continue; }
+    const seen = parseJSON(kvGet(countsKey(acc.id)), {});
+    const next = {};
+    let fresh = 0;
+    for (const m of media) {
+      next[m.id] = m.commentsCount;
+      if (m.commentsCount !== null && seen[m.id] === m.commentsCount) continue;
+      if (m.commentsCount === 0 && seen[m.id] === undefined) continue;
+      const tid = one("SELECT id FROM post_targets WHERE account_id=? AND platform_post_id=?", acc.id, m.id)?.id || null;
+      try {
+        for (const cm of await clients.instagram.listComments(m.id, token)) { if (upsertComment(acc, cm, m.id, tid)) fresh++; n++; }
+      } catch (e) {
+        if (e.code === 'account_expired') { markExpired(acc.id, e.message); break; }
+        delete next[m.id]; // try again next minute
+      }
+    }
+    kvSet(countsKey(acc.id), JSON.stringify(next));
+    if (fresh) emit('comment.new', { account_id: acc.id, count: fresh });
+  }
   return n;
 }
 

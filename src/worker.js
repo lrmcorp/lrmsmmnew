@@ -2,7 +2,7 @@
 import { kvGet, kvSet } from './db.js';
 import { config } from './config.js';
 import { runPublisherTick, refreshMissingPermalinks } from './services/publisher.js';
-import { syncAllComments, syncInsights } from './services/engagement.js';
+import { syncAllComments, syncRecentComments, syncInsights } from './services/engagement.js';
 import { refreshExpiringTokens, refreshAllProfiles } from './services/accounts.js';
 import { gcMedia, purgePublishedMedia } from './services/media.js';
 import { runGeneratorTick, expireDrafts } from './services/generator.js';
@@ -13,8 +13,12 @@ const JOBS = [
   { name: 'generator_draft_expiry', everyMs: 15 * 60_000, fn: expireDrafts },
   { name: 'permalinks', everyMs: 5 * 60_000, fn: refreshMissingPermalinks },
   { name: 'profiles', everyMs: 6 * 3600_000, fn: refreshAllProfiles },
+  // Polling replaces webhooks while the Meta app cannot go Live: new DMs and
+  // comments are fetched every minute (cheap calls), with a full comment
+  // sweep every 10 minutes.
   { name: 'comments', everyMs: 10 * 60_000, fn: syncAllComments },
-  { name: 'messages', everyMs: 2 * 60_000, fn: syncAllMessages },
+  { name: 'comments_recent', everyMs: 60_000, fn: syncRecentComments },
+  { name: 'messages', everyMs: 60_000, fn: syncAllMessages },
   { name: 'insights', everyMs: 6 * 3600_000, fn: syncInsights },
   { name: 'tokens', everyMs: 12 * 3600_000, fn: refreshExpiringTokens },
   { name: 'media_gc', everyMs: 6 * 3600_000, fn: gcMedia },

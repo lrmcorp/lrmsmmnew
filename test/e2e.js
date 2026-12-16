@@ -732,6 +732,29 @@ await step('company membership grants multiple accounts, preserves direct grants
   assert.equal(refreshed.json.company_id, alpha);
 });
 
+await step('polling without webhooks: new DMs and comments arrive within a minute, no duplicates', async () => {
+  const { syncAllMessages } = await import('../src/services/messages.js');
+  const { syncRecentComments } = await import('../src/services/engagement.js');
+  const mock = (p, body) => fetch(`http://localhost:${PORT}/__mock${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  // A DM Meta does not push (the app is not Live): the 1-minute poll stores it once.
+  const sim = await mock('/ig/simulate/dm', { owner: ig.username, owner_id: ig.platform_user_id, from: 'polling_customer', text: 'Halo, masih buka?', webhook: false });
+  assert.equal(sim.webhook_status, null);
+  await syncAllMessages();
+  const count = () => one('SELECT COUNT(*) n FROM messages WHERE platform_message_id=?', sim.mid).n;
+  assert.equal(count(), 1, 'the polled DM is in the inbox');
+  await syncAllMessages();
+  assert.equal(count(), 1, 'a second poll does not duplicate it');
+  // A new comment on a published post, also without a webhook.
+  const media = one("SELECT platform_post_id FROM post_targets WHERE post_id=? AND account_id=?", post1, ig.id).platform_post_id;
+  await syncRecentComments(); // baseline of comment counts
+  const c = await mock('/ig/simulate/comment', { media, from: 'polling_follower', text: 'Ada kelas sore?' });
+  await syncRecentComments();
+  const stored = () => one('SELECT COUNT(*) n FROM comments WHERE platform_comment_id=?', c.id).n;
+  assert.equal(stored(), 1, 'the polled comment is in Comments');
+  await syncRecentComments();
+  assert.equal(stored(), 1, 'no duplicate on the next poll');
+});
+
 await step('disconnect account cancels its pending posts', async () => {
   const at = new Date(Date.now() + 7200_000).toISOString();
   const p = await http('POST', '/v1/posts', { body: { content: 'nanti', targets: [{ account_id: th.id }], scheduled_at: at } });

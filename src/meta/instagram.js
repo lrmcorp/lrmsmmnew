@@ -155,8 +155,8 @@ export async function mediaInsights(mediaId, token) {
 }
 
 export async function recentMedia(igUserId, token, limit = 15) {
-  const r = await gget(G(`/${igUserId}/media`), { fields: 'id,timestamp,permalink,caption', limit, access_token: token });
-  return (r.data || []).map((m) => ({ id: m.id, timestamp: m.timestamp, permalink: m.permalink, text: m.caption }));
+  const r = await gget(G(`/${igUserId}/media`), { fields: 'id,timestamp,permalink,caption,comments_count', limit, access_token: token });
+  return (r.data || []).map((m) => ({ id: m.id, timestamp: m.timestamp, permalink: m.permalink, text: m.caption, commentsCount: Number.isFinite(Number(m.comments_count)) ? Number(m.comments_count) : null }));
 }
 
 // ---------------- Direct messages (instagram_business_manage_messages) ----------------
