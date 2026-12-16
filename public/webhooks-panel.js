@@ -30,7 +30,7 @@ export function webhooksPanel({ h, api, toast, errMsg }) {
   load();
   const panel = h('section', { class: 'panel wh-panel' },
     h('h2', {}, 'Instagram real-time webhooks'),
-    h('p', { class: 'muted small' }, 'Accounts must be subscribed for direct messages and comments to arrive in real time. New connections subscribe automatically; use this after the Meta app goes Live or after setting up Webhooks in the Meta App Dashboard. Until then, messages are fetched every 2 minutes.'),
+    h('p', { class: 'muted small' }, 'Accounts must be subscribed for direct messages and comments to arrive in real time. New connections subscribe automatically; use this after the Meta app goes Live or after setting up Webhooks in the Meta App Dashboard. Until then, new messages and comments are fetched every minute.'),
     list, received, h('div', { class: 'row end' }, run));
   return { panel };
 }

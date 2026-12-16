@@ -28,6 +28,19 @@ handoff is for.
   API & AI panel, reported by the owner ("codex logged in"); not observed by an
   agent. Still unverified: a real model answer, whether each generator stage's
   JSON schema is satisfied, and image generation.
+- **Polling instead of webhooks (2026-12-16, owner's decision):** the Meta app
+  cannot go Live without business verification, so webhooks will not be
+  delivered. DMs are now polled every minute (`messages` job, was 2 min;
+  conversations + messages per changed conversation, deduplicated by
+  `platform_message_id`). New comments are polled every minute by
+  `syncRecentComments` (one call per Instagram account: recent media with
+  `comments_count`; comments fetched only where the count changed), with the
+  full 10-minute sweep kept. Mock gained `/__mock/ig/simulate/comment` and
+  `webhook:false` on simulate/dm; e2e covers both without webhooks.
+  **Limitation not solved by polling:** while the app is in Development mode,
+  Meta returns only conversations with people who hold a role on the app
+  (e.g. accepted Instagram Testers); DMs from ordinary customers stay
+  invisible until the app is Live.
 - **Meta app Live preparation (2026-12-16):** merged the owner's branch
   `meta-privacy-terms-pages` (public /privacy and /terms; Instagram accounts
   subscribe to `messages`,`comments` webhooks on connect; Owner endpoints

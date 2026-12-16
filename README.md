@@ -93,7 +93,7 @@ Buka developers.facebook.com → **Create App**.
 4. Deauthorize callback: `https://lrmsmm.playgo.id/meta/instagram/uninstall` · Data deletion: `https://lrmsmm.playgo.id/meta/instagram/delete`
 5. Izin: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments`, `instagram_business_manage_insights`, `instagram_business_manage_messages`.
 6. Untuk DM: di aplikasi Instagram akun brand, buka Settings → Messages and story replies → Message controls → **Connected tools**, aktifkan *Allow access to messages*.
-7. Webhooks (opsional, untuk real-time): callback `https://lrmsmm.playgo.id/webhooks/instagram`, verify token = `WEBHOOK_VERIFY_TOKEN`, subscribe field `comments` dan `messages`. Tanpa webhook, DM tetap masuk lewat sinkron tiap 2 menit.
+7. Webhooks (opsional, untuk real-time): callback `https://lrmsmm.playgo.id/webhooks/instagram`, verify token = `WEBHOOK_VERIFY_TOKEN`, subscribe field `comments` dan `messages`. Tanpa webhook, DM dan komentar baru tetap masuk lewat polling tiap 1 menit.
 
 **Threads**
 1. Tambah use case **"Access the Threads API"** (bisa app yang sama atau terpisah).
@@ -184,7 +184,7 @@ Error: `{"error":{"code","message","details"}}` — `code` stabil (`caption_too_
 ## Batasan yang perlu diketahui
 - **Belum diuji ke Meta asli.** Semua alur sudah lolos tes terhadap tiruan Meta yang meniru endpoint resmi, tapi uji pertama dengan akun sungguhan perlu dilakukan setelah Meta App siap — kemungkinan ada penyesuaian kecil (versi API, nama field).
 - Instagram hanya JPEG (PNG otomatis dikonversi). Rasio feed 4:5–1.91:1. Story tanpa caption.
-- Real-time butuh webhook Meta dikonfigurasi; tanpa itu DM disinkron tiap 2 menit dan komentar tiap 10 menit.
+- Real-time butuh webhook Meta dikonfigurasi; tanpa itu DM dan komentar baru dipolling tiap 1 menit (sapuan komentar lengkap tiap 10 menit).
 - DM: hanya Instagram, hanya teks (lampiran ditampilkan sebagai “[lampiran]”), hanya dalam jendela 24 jam.
 - Statistik diperbarui tiap 6 jam; Meta sendiri bisa telat sampai 48 jam.
 - Belum ada: LinkedIn, Facebook Page, TikTok, YouTube, login Google, kartu upload di dalam chat AI (pakai `get_upload_link` → upload di dashboard → `list_media`).
@@ -197,7 +197,7 @@ Owner: **Tim & Akses → Tambah anggota / Ubah → Representative**, pilih semua
 
 Di **Pesan**, filter awal adalah **Semua**. Klik **Muat terbaru** untuk akun yang dipilih, atau semua akun yang ditugaskan. Status terakhir ditampilkan per akun; kegagalan izin/token tidak dilaporkan sebagai “tidak ada pesan baru”. Riwayat yang sudah tersimpan tetap tersedia saat Meta sedang gagal diakses. Endpoint `GET /v1/messages/sync-status` hanya mengembalikan status akun yang menjadi hak pengguna; `POST /v1/messages/sync` menerima `account_id` opsional dan mengembalikan `new_messages`, `synced_accounts`, serta `errors` per akun.
 
-Jika muncul `permission_missing`: sambungkan ulang akun dari LRMsmm, berikan izin `instagram_business_manage_messages`, dan aktifkan akses pesan di **Instagram → Messages and story replies → Message controls → Connected tools → Allow access to messages** (nama menu bisa berbeda menurut versi aplikasi). Jika Meta App masih Development, akun harus menerima undangan Instagram Tester. Sinkronisasi background berlangsung setiap 2 menit. Hanya percakapan yang disediakan Meta API yang dapat ditampilkan; tes otomatis menggunakan Meta tiruan dan bukan bukti akses ke DM produksi.
+Jika muncul `permission_missing`: sambungkan ulang akun dari LRMsmm, berikan izin `instagram_business_manage_messages`, dan aktifkan akses pesan di **Instagram → Messages and story replies → Message controls → Connected tools → Allow access to messages** (nama menu bisa berbeda menurut versi aplikasi). Jika Meta App masih Development, akun harus menerima undangan Instagram Tester. Sinkronisasi background berlangsung setiap 1 menit (DM dan komentar baru); sapuan komentar lengkap setiap 10 menit. Hanya percakapan yang disediakan Meta API yang dapat ditampilkan; tes otomatis menggunakan Meta tiruan dan bukan bukti akses ke DM produksi.
 
 
 ### Perusahaan → Akun

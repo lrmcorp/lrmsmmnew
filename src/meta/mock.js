@@ -144,7 +144,7 @@ export function mockRouter() {
     const recent = (req, res) => {
       const u = auth(req, res); if (!u) return;
       const data = [...state.media.entries()].filter(([, m]) => m.plat === plat && m.user === u && !m.reply_to)
-        .map(([mid, m]) => ({ id: mid, timestamp: new Date().toISOString(), permalink: m.permalink, caption: m.text, text: m.text }));
+        .map(([mid, m]) => ({ id: mid, timestamp: new Date().toISOString(), permalink: m.permalink, caption: m.text, text: m.text, comments_count: [...state.comments.values()].filter((c) => c.media === mid).length }));
       res.json({ data });
     };
     r.get(`${base}/:uid/media`, recent);
@@ -265,12 +265,22 @@ export function mockRouter() {
     });
   }
   // Test/demo helper: simulate an inbound DM and deliver a signed webhook to the app.
+  // A new comment from a follower, with no webhook: only polling can find it.
+  r.post('/ig/simulate/comment', (req, res) => {
+    const { media, from, text } = req.body;
+    if (!state.media.has(media)) return metaError(res, 100, 'Not found');
+    const cmid = `c_${rid()}`;
+    state.comments.set(cmid, { id: cmid, media, plat: 'ig', username: from, text, ts: new Date().toISOString(), hidden: false, replies: [] });
+    res.json({ ok: true, id: cmid });
+  });
   r.post('/ig/simulate/dm', async (req, res) => {
-    const { owner, owner_id, from, text } = req.body;
+    const { owner, owner_id, from, text, webhook = true } = req.body;
     let conv = [...state.convs.values()].find((c) => c.owner === owner && c.peer.username === from);
     if (!conv) { conv = { owner, ownerId: owner_id, peer: { id: `ps_${from}`, username: from }, messages: [] }; state.convs.set(`conv_${rid()}`, conv); }
     const mid = `mid_${rid()}`;
     conv.messages.push({ id: mid, dir: 'in', text, at: new Date().toISOString() });
+    // webhook:false is what an app without Live mode sees: Meta delivers nothing.
+    if (webhook === false || webhook === 'false') return res.json({ ok: true, webhook_status: null, mid });
     const body = JSON.stringify({ object: 'instagram', entry: [{ id: owner_id, time: Date.now(), messaging: [{ sender: { id: conv.peer.id }, recipient: { id: owner_id }, timestamp: Date.now(), message: { mid, text } }] }] });
     const sig = 'sha256=' + crypto.createHmac('sha256', config.instagram.appSecret).update(body).digest('hex');
     const w = await fetch(`${config.publicUrl}/webhooks/instagram`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body });
