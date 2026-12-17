@@ -222,6 +222,29 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **AI reply drafts from Lorium, with learning (2026-12-17).**
+  - Staff press "Draft with AI" in Messages and Comments. LRMsmm calls LRMagent
+    `POST {base}/chat/completions` with `agent_id` (default `lorium`) and a
+    one-off `conversation_id`. The draft fills the textarea, and staff edit and
+    send it. Nothing is sent automatically, which matches the App Review text.
+  - Connection settings live in API & AI ("AI reply drafts (Lorium)"). The base
+    URL defaults to `https://agent.hasseedev.com/v1`; the token is kv
+    `lorium:token`, encrypted and never returned. Env `LORIUM_API_BASE` and
+    `LORIUM_API_TOKEN` are fallbacks.
+  - Probed on 2026-12-17: `/v1/chat/completions` is public and returns 401
+    without a token. The real token lives on the LRMagent VPS
+    (`~/cowagent/.env.api-token`) and must be pasted by the Owner.
+  - Reply knowledge: one note per account (`reply_knowledge`). Every save keeps
+    a revision (`reply_knowledge_versions`, the last 50). Owners,
+    Representatives and Admins of the account can edit it.
+  - Learning (`reply_learning`): every reply sent from LRMsmm is stored with the
+    customer text it answered and the AI draft when there was one; `edited`
+    marks a correction. Drafts include up to 6 similar past exchanges, chosen by
+    word overlap with corrections ranked higher, plus the knowledge note. This
+    is retrieval over LRMsmm's own records; it does not write to Lorium's vault.
+  - Tested with the in-process mock (`src/services/lorium-mock.js`). A real
+    Lorium draft has not been produced from LRMsmm yet.
+
 - **Instagram Story in the generator, and Story reposts (2026-12-17).**
   - The generator format select has "Instagram Story (9:16)". This sets
     `generator_runs.image_format='story'` for single drafts, plans and story

@@ -359,6 +359,25 @@ CREATE TABLE IF NOT EXISTS video_music (
 // log of every reply sent from LRMsmm: who answered, for which account, and
 // how long after the customer wrote.
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'branch')) db.exec('ALTER TABLE users ADD COLUMN branch TEXT');
+// AI reply drafts (Lorium). Reply knowledge is a per-account note staff keep
+// current (prices, schedules, policies); every revision is kept. Learning rows
+// pair what a customer wrote with what staff actually sent, and with the AI
+// draft when there was one, so later drafts follow the team's corrections.
+db.exec(`CREATE TABLE IF NOT EXISTS reply_knowledge (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  body TEXT NOT NULL DEFAULT '', updated_by TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS reply_knowledge_versions (
+  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  body TEXT NOT NULL, edited_by TEXT, edited_by_name TEXT, edited_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reply_knowledge_versions_acc ON reply_knowledge_versions(account_id, edited_at);
+CREATE TABLE IF NOT EXISTS reply_learning (
+  id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, customer_text TEXT NOT NULL, ai_draft TEXT, final_text TEXT NOT NULL,
+  edited INTEGER NOT NULL DEFAULT 0, user_id TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reply_learning_acc ON reply_learning(account_id, created_at);`);
 // Staff who sign in with their HRD account are linked by the HRD user id.
 for (const [c, t] of [['hrd_user_id', 'TEXT'], ['hrd_synced_at', 'TEXT']]) {
   if (!db.prepare('PRAGMA table_info(users)').all().some((x) => x.name === c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);

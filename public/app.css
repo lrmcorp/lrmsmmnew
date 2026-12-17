@@ -681,3 +681,12 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .st-pick{display:grid;gap:6px;margin:10px 0;max-height:50vh;overflow:auto}
 .st-pick-row{display:flex;gap:8px;align-items:center;min-height:36px}
 @media (max-width:420px){.st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* AI reply drafts and reply knowledge */
+.ai-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.ai-row .small{min-width:0}
+.rk{display:grid;gap:10px}
+.rk-text{width:100%;min-height:220px;font:inherit;box-sizing:border-box}
+.rk-history pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font:inherit;font-size:13px;background:var(--surface-2,#f3f4f3);padding:8px;border-radius:8px;margin:6px 0}
+.rk-version{border-top:1px solid var(--line,#e3e5e3);padding:8px 0}
+.dm-story{display:inline-flex;gap:6px;align-items:center;margin-top:4px;font-weight:600}

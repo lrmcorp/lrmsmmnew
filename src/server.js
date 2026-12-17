@@ -2,6 +2,7 @@ import {prepareBrandImage,cutoutFiles} from './services/brand-cutout.js';
 import express from 'express';
 import { hrdEnabled, hrdLogin } from './services/hrd.js';
 import { hrdMockRouter } from './services/hrd-mock.js';
+import { loriumMockRouter } from './services/lorium-mock.js';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -32,6 +33,7 @@ app.use((req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next
 
 if (config.mock) {
   app.use('/__mock/hrd', hrdMockRouter());
+  app.use('/__mock/lorium', loriumMockRouter());
   app.use('/__mock', mockRouter());
   console.log('[mock] META_MOCK=1 — Instagram & Threads are simulated at /__mock');
 }

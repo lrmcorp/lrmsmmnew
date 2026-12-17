@@ -2,6 +2,7 @@
 import { one, all, run, id, now, kvGet, kvSet } from '../db.js';
 import { withSignature } from './signature.js';
 import { logReply } from './reply-log.js';
+import { recordLearning } from './lorium.js';
 import { err, parseJSON } from '../util.js';
 import { clients, tokenOf, markExpired, getAccount } from './accounts.js';
 import { assertAccount, scopeSql } from './scope.js';
@@ -200,9 +201,11 @@ export function getConversation(user, convId, { limit = 100 } = {}) {
   };
 }
 
-export async function sendMessage(user, convId, text, { aiDraft = false } = {}) {
+export async function sendMessage(user, convId, text, { aiDraft = false, aiDraftText = null } = {}) {
   text = String(text || '').trim();
   if (!text) throw err(400, 'validation_failed', "Message must not be empty.");
+  const typed = text;
+  if (aiDraftText) aiDraft = true;
   // Every reply carries the sender's signature ("- R.L - Daily Dose").
   const member = one('SELECT id, name, email, branch FROM users WHERE id=?', user.id) || user;
   text = withSignature(text, member);
@@ -228,6 +231,11 @@ export async function sendMessage(user, convId, text, { aiDraft = false } = {}) 
   const waiting = one(`SELECT MIN(sent_at) t FROM messages WHERE conversation_id=? AND direction='in'${lastOut ? ' AND sent_at > ?' : ''}`, ...[c.id, ...(lastOut ? [lastOut] : [])])?.t || null;
   run('INSERT OR IGNORE INTO messages(id,conversation_id,platform_message_id,direction,text,sent_at,sent_by) VALUES(?,?,?,?,?,?,?)', id('msg'), c.id, r.id, 'out', text, now(), user.id);
   logReply({ kind: 'dm', accountId: acc.id, user: member, customer: c.participant_username, sourceId: c.id, inboundAt: waiting, text, aiDraft });
+  // Learning: what the customer wrote, what staff sent, and the AI draft if any.
+  if (waiting) {
+    const asked = all("SELECT text FROM messages WHERE conversation_id=? AND direction='in' AND sent_at >= ? ORDER BY sent_at", c.id, waiting).map((m) => m.text).filter(Boolean).join('\n');
+    recordLearning({ accountId: acc.id, kind: 'dm', customerText: asked, aiDraft: aiDraftText, finalText: typed, userId: user.id });
+  }
   refreshConversation(c.id);
   emit('message.sent', { account_id: acc.id, conversation_id: c.id });
   return getConversation(user, c.id);
