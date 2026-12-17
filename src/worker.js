@@ -3,7 +3,7 @@ import { kvGet, kvSet } from './db.js';
 import { config } from './config.js';
 import { runPublisherTick, refreshMissingPermalinks } from './services/publisher.js';
 import { syncAllComments, syncRecentComments, syncInsights } from './services/engagement.js';
-import { refreshExpiringTokens, refreshAllProfiles } from './services/accounts.js';
+import { refreshExpiringTokens, refreshAllProfiles, subscribePendingWebhooks } from './services/accounts.js';
 import { gcMedia, purgePublishedMedia } from './services/media.js';
 import { runGeneratorTick, expireDrafts } from './services/generator.js';
 import { syncAllMessages } from './services/messages.js';
@@ -19,6 +19,7 @@ const JOBS = [
   { name: 'comments', everyMs: 10 * 60_000, fn: syncAllComments },
   { name: 'comments_recent', everyMs: 60_000, fn: syncRecentComments },
   { name: 'messages', everyMs: 60_000, fn: syncAllMessages },
+  { name: 'webhook_subscriptions', everyMs: 30 * 60_000, fn: subscribePendingWebhooks },
   { name: 'insights', everyMs: 6 * 3600_000, fn: syncInsights },
   { name: 'tokens', everyMs: 12 * 3600_000, fn: refreshExpiringTokens },
   { name: 'media_gc', everyMs: 6 * 3600_000, fn: gcMedia },

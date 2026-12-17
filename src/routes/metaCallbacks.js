@@ -42,8 +42,17 @@ for (const p of ['instagram', 'threads']) {
 // Public Privacy Policy and Terms pages. Meta requires a reachable Privacy Policy
 // URL (and accepts a Terms URL) in App settings > Basic before an app can be
 // switched to Live, which Instagram messaging webhooks need. No sign-in, no data.
-const operator = () => esc(process.env.PRIVACY_OPERATOR || 'Liando Reyfort Management');
-const contact = () => (process.env.PRIVACY_CONTACT_EMAIL ? `<p>Contact: <a href="mailto:${esc(process.env.PRIVACY_CONTACT_EMAIL)}">${esc(process.env.PRIVACY_CONTACT_EMAIL)}</a></p>` : '');
+// The legal operator and contact on the public pages (owner's instruction,
+// 2026-12-17). PRIVACY_OPERATOR / PRIVACY_CONTACT_EMAIL in .env can override
+// them, except the earlier setup values, which are placeholders or the old
+// name, so a stale .env cannot bring them back.
+const OPERATOR = 'CV. SUKMEN SAMAYA PRATAMA', CONTACT = 'office@lrmcorporation.com';
+const STALE = new Set(['liando reyfort management', 'email-bisnis@domain.com']);
+const envOr = (v, fallback) => { const s = String(v ?? '').trim(); return !s || STALE.has(s.toLowerCase()) || /@domain\.com$/i.test(s) ? fallback : s; };
+export const operatorName = () => envOr(process.env.PRIVACY_OPERATOR, OPERATOR);
+export const contactEmail = () => envOr(process.env.PRIVACY_CONTACT_EMAIL, CONTACT);
+const operator = () => esc(operatorName());
+const contact = () => `<p>Contact: <a href="mailto:${esc(contactEmail())}">${esc(contactEmail())}</a></p>`;
 const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name=viewport content="width=device-width"><title>${title} · LRMsmm</title><link rel=stylesheet href="/app.css"><body class="center-page"><div class="card">${body}</div></body></html>`;
 metaCb.get('/privacy', (_req, res) => res.type('html').send(page('Privacy Policy', `<h1>Privacy Policy</h1>
 <p>LRMsmm is an internal social media management tool operated by ${operator()} for its own Instagram and Threads accounts. It is not offered to the public.</p>
@@ -75,7 +84,7 @@ metaCb.get('/data-deletion', (req, res) => {
 <h2>How to delete your data</h2>
 <ol>
 <li><b>Remove the app in Instagram or Threads.</b> In Instagram, open Settings &gt; Apps and websites (or Website permissions &gt; Apps and websites), choose LRM Sosmed and select Remove. In Threads, open Settings &gt; Account &gt; Website permissions. Meta then sends us a deletion request automatically and gives you a confirmation code; you can check its status on this page.</li>
-<li><b>Or ask us directly.</b> ${process.env.PRIVACY_CONTACT_EMAIL ? `Email <a href="mailto:${esc(process.env.PRIVACY_CONTACT_EMAIL)}">${esc(process.env.PRIVACY_CONTACT_EMAIL)}</a> from the address associated with the account, with the Instagram or Threads username.` : 'Contact the operator of this tool with the Instagram or Threads username.'} We complete the deletion within 30 days and confirm by email.</li>
+<li><b>Or ask us directly.</b> Email <a href="mailto:${esc(contactEmail())}">${esc(contactEmail())}</a> from the address associated with the account, with the Instagram or Threads username. We complete the deletion within 30 days and confirm by email.</li>
 </ol>
 <h2>What is deleted</h2>
 <p>The stored access token (the connection is ended), direct messages and conversations, comments and replies, and account statistics. Scheduled posts that were not yet published are cancelled. Posts already published on Instagram or Threads are not removed from those platforms; delete them in the app if you wish.</p>

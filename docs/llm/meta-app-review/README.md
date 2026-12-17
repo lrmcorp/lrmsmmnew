@@ -13,7 +13,7 @@ App: **LRM Sosmed** (Instagram API with Instagram Login). Server:
 | Instagram > API setup with Instagram login > Deauthorize callback URL | `https://lrmsosmed.playgo.id/meta/instagram/uninstall` |
 | Instagram > API setup with Instagram login > Data deletion request URL | `https://lrmsosmed.playgo.id/meta/instagram/delete` |
 | Webhooks > Callback URL | `https://lrmsosmed.playgo.id/webhooks/instagram` |
-| Webhooks > Verify token | the value of `WEBHOOK_VERIFY_TOKEN` in the server `.env` (paste it yourself; never send it by chat) |
+| Webhooks > Verify token | the token saved in LRMsmm under API & AI > Instagram real-time webhooks (it overrides `WEBHOOK_VERIFY_TOKEN` in the server `.env`); never post it in a group chat |
 | Webhooks > Fields | `messages`, `comments` |
 
 The deletion callbacks verify Meta's signed request with the app secret and
@@ -24,8 +24,9 @@ status page `/data-deletion?code=…` confirms it (covered by `test/e2e.js`).
 
 **instagram_business_manage_messages**
 
-> LRMsmm is an internal social media management tool used by Liando Reyfort
-> Management's team to run its own brands' Instagram professional accounts.
+> LRMsmm is an internal social media management tool used by the team of
+> CV. SUKMEN SAMAYA PRATAMA to run its own brands' Instagram professional
+> accounts.
 > We use instagram_business_manage_messages to show customers' direct
 > messages to those accounts in one shared inbox and to let a team member
 > reply to them from LRMsmm, within Instagram's 24-hour messaging window. A
@@ -82,6 +83,8 @@ to DMs, and Comments to reply to comments. The connected test account is
 
 ## 5. After approval
 
-Switch the app to **Live**, then in LRMsmm open **API & AI > Instagram
-real-time webhooks > Subscribe all accounts**. Each account shows
-Subscribed, or the reason Meta refused.
+The server subscribes every connected Instagram account automatically and
+retries unsubscribed ones every 30 minutes; **API & AI > Instagram real-time
+webhooks > Subscribe all accounts** does it at once. Each account shows
+Subscribed, or the reason Meta refused. The public pages name the operator
+**CV. SUKMEN SAMAYA PRATAMA** and contact **office@lrmcorporation.com**.

@@ -3,18 +3,39 @@
 // verify token = WEBHOOK_VERIFY_TOKEN. Subscribe fields: comments, messages (IG); replies (Threads).
 import express from 'express';
 import crypto from 'node:crypto';
-import { one } from '../db.js';
+import { one, kvGet, kvSet } from '../db.js';
+import { encrypt, decrypt } from '../util.js';
 import { config } from '../config.js';
 import { syncAccountComments } from '../services/engagement.js';
 import { syncAccountMessages } from '../services/messages.js';
 
 export const webhooks = express.Router();
+
+// The verify token can be set by the Owner in LRMsmm (API & AI), stored
+// encrypted, so it can change without anyone editing the server's .env. The
+// .env value (WEBHOOK_VERIFY_TOKEN) is the fallback.
+const TOKEN_KEY = 'webhook:verify_token';
+export function verifyToken() {
+  const stored = kvGet(TOKEN_KEY);
+  if (stored) { try { return decrypt(stored); } catch { /* unreadable: fall back */ } }
+  return config.webhookVerifyToken || '';
+}
+export function verifyTokenInfo() {
+  const t = verifyToken();
+  return { set: !!t, source: kvGet(TOKEN_KEY) ? 'app' : t ? 'env' : 'none', last4: t ? t.slice(-4) : null };
+}
+export function setVerifyToken(token) {
+  kvSet(TOKEN_KEY, encrypt(token));
+  return verifyTokenInfo();
+}
 const secretFor = (p) => (p === 'instagram' ? config.instagram.appSecret : config.threads.appSecret);
 
 webhooks.get('/webhooks/:platform', (req, res) => {
   // An unset token must not match an unset query value and hand out the challenge.
-  if (!config.webhookVerifyToken) return res.status(503).end();
-  if (req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === config.webhookVerifyToken) {
+  const expected = verifyToken();
+  if (!expected) return res.status(503).end();
+  const given = String(req.query['hub.verify_token'] || '');
+  if (req.query['hub.mode'] === 'subscribe' && given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) {
     return res.type('text').send(String(req.query['hub.challenge'] || ''));
   }
   res.status(403).end();
