@@ -875,6 +875,48 @@ await step('operator, contact and verify token can change without editing the se
   assert.equal(await subscribePendingWebhooks(), 0, 'already subscribed accounts are skipped');
 });
 
+await step('Sign in with HRD: linked by email, starts as Admin with replies only', async () => {
+  const { mockHrdTokens } = await import('../src/services/hrd-mock.js');
+  assert.equal((await http('GET', '/auth/state')).json.hrd_login, true);
+  let dewiCookie = '';
+  await asCookie('', async () => {
+    assert.equal((await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'wrong' } })).status, 401);
+    assert.equal((await http('POST', '/auth/login', { body: { email: 'old.staff', password: 'hrd-password' } })).status, 403, 'inactive HRD staff cannot sign in');
+    assert.equal((await http('POST', '/auth/login', { body: { email: 'calon', password: 'hrd-password' } })).status, 403, 'candidates cannot sign in');
+    const r = await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.user.role, 'chat_admin');
+    assert.equal(r.json.user.branch, 'Daily Dose', 'unit detected from the HRD branch');
+    assert.equal(r.json.user.hrd_linked, true);
+    dewiCookie = cookie;
+  });
+  assert.equal(mockHrdTokens.size, 0, 'the HRD token is revoked right after sign-in');
+  const dewi = one("SELECT * FROM users WHERE email='dewi@hrgroup.id'");
+  assert.equal(dewi.password_hash, '!hrd', 'the HRD password is never stored');
+  assert.equal((await asCookie('', () => http('POST', '/auth/login', { body: { email: 'dewi@hrgroup.id', password: 'hrd-password' } }))).json.user.id, dewi.id, 'signing in again reuses the same user');
+  // An existing LRMsmm member is linked by email and keeps their role.
+  const raka = await http('POST', '/v1/users', { body: { email: 'raka@hrgroup.id', password: 'local-password-1', name: 'Raka', role: 'rep' } });
+  const rr = await asCookie('', () => http('POST', '/auth/login', { body: { email: 'raka.padel', password: 'hrd-password' } }));
+  assert.equal(rr.json.user.id, raka.json.id);
+  assert.equal(rr.json.user.role, 'rep');
+  assert.equal(rr.json.user.branch, 'Padel');
+  // Admin: messages, comments and stories only.
+  const anyAccount = (await http('GET', '/v1/accounts')).json.data[0];
+  assert.equal((await http('PUT', `/v1/users/${dewi.id}/accounts`, { body: { account_ids: [anyAccount.id] } })).status, 200);
+  await asCookie(dewiCookie, async () => {
+    assert.equal((await http('GET', '/v1/accounts')).json.data.length, 1);
+    assert.equal((await http('GET', '/v1/conversations')).status, 200);
+    assert.equal((await http('GET', '/v1/comments')).status, 200);
+    for (const [m, p] of [['GET', '/v1/posts'], ['POST', '/v1/posts'], ['GET', '/v1/media'], ['GET', '/v1/generator/runs'], ['GET', '/v1/reply-log'], ['POST', '/v1/api-keys'], ['GET', '/v1/users']]) {
+      assert.equal((await http(m, p, m === 'GET' ? {} : { body: {} })).status, 403, `${m} ${p} is closed to Admins`);
+    }
+  });
+  // Owners can add an Admin without a password (HRD sign-in only).
+  const add = await http('POST', '/v1/users', { body: { email: 'new.admin@hrgroup.id', name: 'New Admin', role: 'chat_admin', account_ids: [] } });
+  assert.equal(add.status, 201);
+  assert.equal((await http('POST', '/v1/users', { body: { email: 'nopass@hrgroup.id', name: 'X', role: 'rep' } })).status, 400, 'other roles still need a password');
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;

@@ -2,7 +2,11 @@
 import { all, one, run, tx } from '../db.js';
 import { err } from '../util.js';
 
-export const ROLES = ['owner', 'rep'];
+// owner: everything. rep: content and engagement for assigned accounts.
+// chat_admin ("Admin"): only replies to DMs and comments, and reposts Stories,
+// for assigned accounts. Staff signing in with HRD start as chat_admin.
+export const ROLES = ['owner', 'rep', 'chat_admin'];
+export const isChatAdmin = (user) => user?.role === 'chat_admin';
 export const isOwner = (user) => user?.role === 'owner';
 
 /** null = unrestricted (owner); otherwise array of account ids. */

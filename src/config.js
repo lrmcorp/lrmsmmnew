@@ -32,6 +32,11 @@ export const config = {
   allowInitialSetup: env.ALLOW_INITIAL_SETUP !== '0',
   timezone: env.APP_TIMEZONE || 'Asia/Jakarta',
   mock: MOCK,
+  // Staff sign in with their HR Group HRD account (Laravel Sanctum API). Empty
+  // HRD_API_BASE turns it off. The password is passed through, never stored.
+  hrd: {
+    apiBase: (env.HRD_API_BASE ?? (MOCK ? `${PUBLIC_URL}/__mock/hrd/api/v1` : 'https://hrd.hrgroup.id/api/v1')).replace(/\/$/, ''),
+  },
   workerIntervalMs: Number(env.WORKER_INTERVAL_MS || 15000),
   disableWorker: env.DISABLE_WORKER === '1',
 

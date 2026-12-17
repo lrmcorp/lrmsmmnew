@@ -191,6 +191,7 @@ export async function mcpHandler(req, res) {
   let auth;
   try { auth = resolveBearer(h.slice(7).trim()); } catch (e) { return unauthorized(e.code, e.message); }
   if (!auth?.user) return unauthorized('unauthenticated');
+  if (auth.user.role === 'chat_admin') return unauthorized('forbidden', 'Admins use LRMsmm from the dashboard only.');
   if (auth.user.role !== 'owner' && auth.via !== 'oauth') return unauthorized('oauth_required', "Representatives must use a personal OAuth connection instead of an API key.");
 
   if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed (stateless server)' }, id: null });

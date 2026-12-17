@@ -1,5 +1,7 @@
 import {prepareBrandImage,cutoutFiles} from './services/brand-cutout.js';
 import express from 'express';
+import { hrdEnabled, hrdLogin } from './services/hrd.js';
+import { hrdMockRouter } from './services/hrd-mock.js';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -29,6 +31,7 @@ app.use(cookieParser());
 app.use((req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next(); });
 
 if (config.mock) {
+  app.use('/__mock/hrd', hrdMockRouter());
   app.use('/__mock', mockRouter());
   console.log('[mock] META_MOCK=1 — Instagram & Threads are simulated at /__mock');
 }
@@ -65,7 +68,7 @@ app.get('/m/:file', async (req, res) => {
 // ---- dashboard auth ----
 const auth = express.Router();
 auth.use(express.json());
-auth.get('/state', (req, res) => res.json({ user: publicUser(sessionUser(req)), needs_setup: config.allowInitialSetup && userCount() === 0, signup_open: config.allowSignup, mock: config.mock }));
+auth.get('/state', (req, res) => res.json({ user: publicUser(sessionUser(req)), needs_setup: config.allowInitialSetup && userCount() === 0, signup_open: config.allowSignup, mock: config.mock, hrd_login: hrdEnabled() }));
 auth.post('/register', (req, res) => {
   const first = userCount() === 0;
   if (first && !config.allowInitialSetup) throw err(403, 'signup_closed', "Contact your administrator to create an Owner account.");
@@ -74,7 +77,19 @@ auth.post('/register', (req, res) => {
   startSession(res, req, u.id);
   res.status(201).json({ user: u });
 });
-auth.post('/login', (req, res) => { const u = checkLogin(req.body?.email, req.body?.password); startSession(res, req, u.id); res.json({ user: publicUser(u) }); });
+// Local password first; staff without one (or with a different one) sign in
+// with their HRD account. The HRD password is passed through, never stored.
+auth.post('/login', async (req, res) => {
+  const login = req.body?.email ?? req.body?.login, password = req.body?.password;
+  let u;
+  try { u = checkLogin(login, password); }
+  catch (e) {
+    if (e.code !== 'invalid_credentials' || !hrdEnabled()) throw e;
+    u = await hrdLogin(login, password);
+  }
+  startSession(res, req, u.id);
+  res.json({ user: publicUser(u) });
+});
 auth.post('/logout', (req, res) => { endSession(req, res); res.json({ ok: true }); });
 auth.post('/password', (req, res) => {
   const u = sessionUser(req);

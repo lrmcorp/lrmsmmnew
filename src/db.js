@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE NOT NULL,
   name TEXT,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'rep',            -- owner | rep
+  role TEXT NOT NULL DEFAULT 'rep',            -- owner | rep | chat_admin
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -358,6 +358,11 @@ CREATE TABLE IF NOT EXISTS video_music (
 // log of every reply sent from LRMsmm: who answered, for which account, and
 // how long after the customer wrote.
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'branch')) db.exec('ALTER TABLE users ADD COLUMN branch TEXT');
+// Staff who sign in with their HRD account are linked by the HRD user id.
+for (const [c, t] of [['hrd_user_id', 'TEXT'], ['hrd_synced_at', 'TEXT']]) {
+  if (!db.prepare('PRAGMA table_info(users)').all().some((x) => x.name === c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_hrd ON users(hrd_user_id) WHERE hrd_user_id IS NOT NULL');
 db.exec(`CREATE TABLE IF NOT EXISTS reply_log (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,                 -- dm | comment

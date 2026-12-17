@@ -314,6 +314,9 @@ const state = {
   lastOverdue: 0
 };
 const isOwner = () => state.user?.role === 'owner';
+// Admin (chat_admin): replies to messages and comments, and Story reposts only.
+const isChatAdmin = () => state.user?.role === 'chat_admin';
+const CHAT_ADMIN_PATHS = /^\/(messages|inbox|stories)(\/|$)/;
 const ui = createUI({
   h,
   icon,
@@ -419,6 +422,7 @@ function badgeEl(key) {
 
 // Navigation grouped like the HRD sidebar
 function navGroups() {
+  if (isChatAdmin()) return [[t('nav.group.engagement'), [['/messages', 'chat', t('nav.messages'), 'messages'], ['/inbox', 'inbox', t('nav.comments'), 'comments']]]];
   return [[t('nav.group.content'), [['/', 'home', t('nav.home')], ['/generator', 'bolt', t('nav.generator')], ['/video-editor', 'film', t('nav.videoEditor')], ['/generator/drafts', 'pen', t('nav.drafts'), 'drafts'], ['/compose', 'pen', t('nav.compose')], ['/calendar', 'cal', t('nav.calendar')]]], [t('nav.group.engagement'), [['/messages', 'chat', t('nav.messages'), 'messages'], ['/inbox', 'inbox', t('nav.comments'), 'comments'], ['/insights', 'chart', t('nav.insights')], ...(isOwner() ? [['/reply-audit', 'clock', t('nav.replyAudit')]] : [])]], ...(isOwner() ? [[t('nav.group.workspace'), [['/accounts', 'users', t('nav.accounts')], ['/media', 'img', t('nav.media')], ['/team', 'team', t('nav.team')], ['/developer', 'key', t('nav.developer')], ['/admin', 'shield', t('nav.audit')]]]] : []), [t('ui.copy.0023'), [['/settings', 'key', t('nav.settings')]]]];
 }
 const PAGE_LABEL = () => Object.fromEntries(navGroups().flatMap(([g, items]) => items.map(([p,, l]) => [p, {
@@ -665,7 +669,7 @@ function shell(active, content, ownCleanup = null) {
     class: 'sep'
   }, '/') : null, h('b', {}, info.label))), h('div', {
     class: 'hdr-r'
-  }, h('a', {
+  }, isChatAdmin() ? null : h('a', {
     class: 'chip',
     href: '#/compose'
   }, icon('pen'), h('span', {
@@ -811,9 +815,11 @@ function authPage(mode) {
     }),
     email = h('input', {
       name: 'email',
-      type: 'email',
+      type: setup ? 'email' : 'text',
       required: true,
-      autocomplete: 'email',
+      autocomplete: setup ? 'email' : 'username',
+      autocapitalize: 'none',
+      spellcheck: false,
       'aria-label': t('login.email'),
       oninput: clearError
     }),
@@ -867,7 +873,7 @@ function authPage(mode) {
     'aria-label': t('login.name')
   })) : null, h('label', {
     class: 'field'
-  }, t('login.email'), email), h('label', {
+  }, setup ? t('login.email') : 'Email or HRD username', email), h('label', {
     class: 'field'
   }, t('login.password'), h('div', {
     class: 'password-control'
@@ -883,7 +889,9 @@ function authPage(mode) {
     }
   }, t('login.show')))), error, submit, h('p', {
     class: 'auth-note'
-  }, icon('shield'), t('login.secure')));
+  }, icon('shield'), t('login.secure')), setup ? null : h('p', {
+    class: 'auth-note'
+  }, icon('users'), 'Staff can sign in with their HRD account (hrd.hrgroup.id).'));
   const feature = (ic, key) => h('div', {
     class: 'feat'
   }, icon(ic), h('div', {}, h('b', {}, t(key + '.heading')), h('p', {}, t(key + '.body'))));
@@ -5492,6 +5500,10 @@ async function route() {
       return;
     }
     let m, view;
+    if (isChatAdmin() && !CHAT_ADMIN_PATHS.test(path)) {
+      go('/messages');
+      return;
+    }
     if (path === '/_ui') {
       if (!isOwner()) {
         go('/');
