@@ -27,6 +27,7 @@ export const STRINGS = {
   "nav.comments": "Comments",
   "nav.insights": "Insights",
   "nav.accounts": "Companies & Accounts",
+  "nav.replyAudit": "Reply Audit",
   "nav.videoEditor": "Video Editor",
   "nav.media": "Media Library",
   "nav.team": "Team & Access",

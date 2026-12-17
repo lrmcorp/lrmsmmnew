@@ -16,7 +16,7 @@ export function createUser({ email, password, name, role = 'rep' }) {
   return publicUser(one('SELECT * FROM users WHERE id=?', uid));
 }
 export const userCount = () => one('SELECT COUNT(*) n FROM users').n;
-export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, created_at: u.created_at });
+export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, branch: u.branch || null, created_at: u.created_at });
 
 export function checkLogin(email, password) {
   const u = one('SELECT * FROM users WHERE email=?', String(email || '').trim().toLowerCase());

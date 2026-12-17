@@ -649,3 +649,20 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .wh-setup > div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .wh-setup code { overflow-wrap: anywhere; font-size: .8125rem; }
 .wh-setup input { flex: 1 1 14rem; min-width: 0; }
+.dm-signature { margin: .25rem .75rem .5rem; }
+/* Reply Audit (public/reply-audit.js) */
+.ra-filters { flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.ra-filters select { width: auto; min-width: 10rem; }
+.ra-h { font-size: 1rem; margin: 1rem 0 .5rem; }
+.ra-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .75rem; }
+.ra-card { padding: .875rem 1rem; display: flex; flex-direction: column; gap: .375rem; }
+.ra-stat { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8125rem; }
+.ra-table-wrap { overflow-x: auto; }
+.ra-table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.ra-table th, .ra-table td { text-align: left; padding: .5rem .625rem; border-bottom: 1px solid var(--slate-100); vertical-align: top; }
+.ra-text { max-width: 28rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ra-table .good, .ra-stat .good { color: #166534; font-weight: 600; }
+.ra-table .warn, .ra-stat .warn { color: #92400e; font-weight: 600; }
+.ra-table .bad, .ra-stat .bad { color: #991b1b; font-weight: 600; }
+.ra-card .chip { align-self: flex-start; }
+.ra-points { font-size: .875rem; } .ra-points strong { font-size: 1.5rem; }

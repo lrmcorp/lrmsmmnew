@@ -8,6 +8,8 @@ import * as accounts from '../services/accounts.js';
 import * as posts from '../services/posts.js';
 import * as media from '../services/media.js';
 import * as videoEditor from '../services/video-editor/jobs.js';
+import { listReplies } from '../services/reply-log.js';
+import { signatureFor } from '../services/signature.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
@@ -233,7 +235,7 @@ api.get('/agent/drafts', (req, res) => res.json({ data: aiDrafts.listDrafts(U(re
 api.get('/agent/drafts/:id', (req, res) => res.json(aiDrafts.getDraft(U(req), req.params.id)));
 
 // ---- me / accounts ----
-api.get('/me', (req, res) => res.json({ user: publicUser(U(req)), access: { via: req.auth.via, scope: req.auth.scope }, account_ids: scopeOf(U(req)), integrations: { instagram: accounts.platformConfigured('instagram'), threads: accounts.platformConfigured('threads') } }));
+api.get('/me', (req, res) => res.json({ user: { ...publicUser(U(req)), signature: signatureFor(U(req)) }, access: { via: req.auth.via, scope: req.auth.scope }, account_ids: scopeOf(U(req)), integrations: { instagram: accounts.platformConfigured('instagram'), threads: accounts.platformConfigured('threads') } }));
 api.get('/accounts', (req, res) => res.json({ data: accounts.listAccounts(U(req)) }));
 api.delete('/companies/:id',sessionOnly,requireOwner,(req,res)=>{deleteCompany(req.params.id);audit(req.auth,'company.delete','company',req.params.id);res.status(204).end();});
 api.get('/companies', (req, res) => res.json({ data: listCompanies(U(req)) }));
@@ -472,11 +474,15 @@ api.get('/apps', sessionOnly, (req, res) => res.json({
 api.delete('/apps/:id', sessionOnly, (req, res) => { run('UPDATE oauth_tokens SET revoked_at=? WHERE id=? AND user_id=?', now(), req.params.id, U(req).id); audit(req.auth, 'ai_app.revoke', 'oauth_token', req.params.id); res.status(204).end(); });
 
 // ---- user management (Owner only) ----
-const publicMember = (u) => ({ ...publicUser(u), account_ids: u.role === 'owner' ? null : assignedAccounts(u.id), company_ids: u.role === 'owner' ? null : assignedCompanies(u.id) });
+// Branch shown in reply signatures (Daily Dose, Limitless, Padel, or another
+// short name); empty clears it.
+const cleanBranch = (v) => { const b = String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 40); return b || null; };
+const publicMember = (u) => ({ ...publicUser(u), signature: signatureFor(u), account_ids: u.role === 'owner' ? null : assignedAccounts(u.id), company_ids: u.role === 'owner' ? null : assignedCompanies(u.id) });
 api.get('/users', sessionOnly, requireOwner, (_req, res) => res.json({ data: all('SELECT * FROM users ORDER BY created_at').map(publicMember) }));
 api.post('/users', sessionOnly, requireOwner, (req, res) => {
   const role = ROLES.includes(req.body?.role) ? req.body.role : 'rep';
   const u = createUser({ ...req.body, role });
+  if (req.body?.branch !== undefined) run('UPDATE users SET branch=? WHERE id=?', cleanBranch(req.body.branch), u.id);
   if (role === 'rep' && Array.isArray(req.body?.account_ids)) setAssignments(u.id, req.body.account_ids);
   if (role === 'rep' && req.body?.company_ids !== undefined) setCompanyAssignments(u.id, req.body.company_ids);
   audit(req.auth, 'user.create', 'user', u.id, { email: u.email, role, account_ids: req.body?.account_ids, company_ids: req.body?.company_ids });
@@ -493,6 +499,7 @@ api.patch('/users/:id', sessionOnly, requireOwner, (req, res) => {
     run('UPDATE users SET role=? WHERE id=?', b.role, u.id);
   }
   if (b.name !== undefined) run('UPDATE users SET name=? WHERE id=?', String(b.name).slice(0, 100) || null, u.id);
+  if (b.branch !== undefined) run('UPDATE users SET branch=? WHERE id=?', cleanBranch(b.branch), u.id);
   if (b.password) {
     if (b.password.length < 8) throw err(400, 'validation_failed', "Password must contain at least 8 characters.");
     run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(b.password), u.id);
@@ -528,6 +535,9 @@ api.get('/admin/failed-posts', requireOwner, (req, res) => res.json({
 }));
 // Instagram webhook subscriptions: see which accounts receive real-time DMs and
 // comments, and subscribe the existing ones after the Meta app is configured.
+// Reply audit trail: who answered which customer, for which account, and how
+// long after the customer wrote.
+api.get('/reply-log', sessionOnly, requireOwner, (req, res) => res.json(listReplies(U(req), req.query || {})));
 api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats, verify_token: verifyTokenInfo() }));
 api.put('/admin/webhooks/verify-token', W, requireOwner, (req, res) => {
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';

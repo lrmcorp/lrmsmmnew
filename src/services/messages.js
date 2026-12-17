@@ -1,5 +1,7 @@
 // Direct messages inbox (Instagram). Threads has no messaging API.
 import { one, all, run, id, now, kvGet, kvSet } from '../db.js';
+import { withSignature } from './signature.js';
+import { logReply } from './reply-log.js';
 import { err, parseJSON } from '../util.js';
 import { clients, tokenOf, markExpired, getAccount } from './accounts.js';
 import { assertAccount, scopeSql } from './scope.js';
@@ -198,10 +200,13 @@ export function getConversation(user, convId, { limit = 100 } = {}) {
   };
 }
 
-export async function sendMessage(user, convId, text) {
+export async function sendMessage(user, convId, text, { aiDraft = false } = {}) {
   text = String(text || '').trim();
   if (!text) throw err(400, 'validation_failed', "Message must not be empty.");
-  if ([...text].length > 1000) throw err(400, 'validation_failed', "Instagram messages must not exceed 1,000 characters.");
+  // Every reply carries the sender's signature ("- R.L - Daily Dose").
+  const member = one('SELECT id, name, email, branch FROM users WHERE id=?', user.id) || user;
+  text = withSignature(text, member);
+  if ([...text].length > 1000) throw err(400, 'validation_failed', "Instagram messages must not exceed 1,000 characters, including your signature.");
   const c = getConv(user, convId);
   const acc = getAccount(c.account_id);
   if (acc.status !== 'active') throw err(422, 'account_expired', `Account @${acc.username} needs to be reconnected`, { account_id: acc.id });
@@ -216,7 +221,13 @@ export async function sendMessage(user, convId, text) {
     if (e.code === 'permission_missing') throw err(422, 'permission_missing', `Instagram messaging permission has not been granted: ${e.message}`);
     throw err(502, 'platform_error', e.message);
   }
+  // Response time runs from the first customer message after our last reply.
+  const lastOut = one("SELECT sent_at FROM messages WHERE conversation_id=? AND direction='out' ORDER BY sent_at DESC LIMIT 1", c.id)?.sent_at;
+  // A follow-up with no new customer message in between ends no wait: it is
+  // logged without a response time and earns no KPI points.
+  const waiting = one(`SELECT MIN(sent_at) t FROM messages WHERE conversation_id=? AND direction='in'${lastOut ? ' AND sent_at > ?' : ''}`, ...[c.id, ...(lastOut ? [lastOut] : [])])?.t || null;
   run('INSERT OR IGNORE INTO messages(id,conversation_id,platform_message_id,direction,text,sent_at,sent_by) VALUES(?,?,?,?,?,?,?)', id('msg'), c.id, r.id, 'out', text, now(), user.id);
+  logReply({ kind: 'dm', accountId: acc.id, user: member, customer: c.participant_username, sourceId: c.id, inboundAt: waiting, text, aiDraft });
   refreshConversation(c.id);
   emit('message.sent', { account_id: acc.id, conversation_id: c.id });
   return getConversation(user, c.id);

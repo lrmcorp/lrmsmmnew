@@ -623,6 +623,48 @@ await step('messages: reply clears it; 24h window enforced; done/open', async ()
   assert.equal((await http('GET', '/v1/messages/unreplied')).json.overdue, 0);
 });
 
+await step('replies carry the staff signature and land in the Reply Audit with response time', async () => {
+  const meId = (await http('GET', '/v1/me')).json.user.id;
+  const upd = await http('PATCH', `/v1/users/${meId}`, { body: { name: 'Reyner Liando', branch: 'Daily Dose' } });
+  assert.equal(upd.json.signature, '- R.L - Daily Dose');
+  assert.equal((await http('GET', '/v1/me')).json.user.signature, '- R.L - Daily Dose');
+  // A customer writes, waits, then gets an answer.
+  const inAt = new Date(Date.now() - 125_000).toISOString();
+  run("UPDATE messages SET sent_at=? WHERE conversation_id=? AND direction='out'", new Date(Date.now() - 600_000).toISOString(), rinaConv.id);
+  run("INSERT INTO messages(id,conversation_id,platform_message_id,direction,text,sent_at) VALUES('msg_wait','" + rinaConv.id + "','mid_wait','in','Bisa reschedule?',?)", inAt);
+  run('UPDATE conversations SET last_inbound_at=? WHERE id=?', inAt, rinaConv.id);
+  const r = await http('POST', `/v1/conversations/${rinaConv.id}/messages`, { body: { text: 'Bisa Kak, kami bantu jadwalkan ulang.' } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(r.json.messages.at(-1).text, 'Bisa Kak, kami bantu jadwalkan ulang.\n\n- R.L - Daily Dose', 'the signature is added below the message');
+  // Sending text that already ends with the signature does not double it.
+  run('UPDATE conversations SET last_inbound_at=? WHERE id=?', new Date().toISOString(), rinaConv.id);
+  const again = await http('POST', `/v1/conversations/${rinaConv.id}/messages`, { body: { text: 'Siap.\n\n- R.L - Daily Dose' } });
+  assert.ok(!/Daily Dose[\s\S]*Daily Dose/.test(again.json.messages.at(-1).text));
+  // A comment reply is signed and logged too.
+  const cmt = (await http('GET', `/v1/comments?account_id=${ig.id}&reply_status=all`)).json.data.find((c) => c.platform === 'instagram' && !c.from_self);
+  const cr = await http('POST', `/v1/comments/${cmt.id}/reply`, { body: { message: 'Terima kasih Kak!' } });
+  assert.equal(cr.status, 200, JSON.stringify(cr.json));
+  const log = await http('GET', '/v1/reply-log');
+  assert.equal(log.status, 200);
+  const dm = log.json.data.find((x) => x.kind === 'dm' && x.text.startsWith('Bisa Kak'));
+  assert.ok(dm, 'the DM is in the audit');
+  assert.equal(dm.user_name, 'Reyner Liando'); assert.equal(dm.branch, 'Daily Dose');
+  assert.equal(dm.account_username, ig.username); assert.equal(dm.customer, 'rina.ardhani');
+  assert.ok(dm.response_seconds >= 120 && dm.response_seconds < 300, `response time from the first unanswered message (${dm.response_seconds}s)`);
+  const c = log.json.data.find((x) => x.kind === 'comment');
+  assert.match(c.text, /- R\.L - Daily Dose$/);
+  const me = log.json.summary.find((s) => s.name === 'Reyner Liando');
+  assert.ok(me && me.replies >= 3 && me.median_response_seconds != null);
+  // KPI: the DM answered in ~2 minutes scores 10; the follow-up "Siap." scores nothing.
+  assert.equal(dm.kpi_points, 10);
+  const follow = log.json.data.find((x) => x.kind === 'dm' && x.text.startsWith('Siap.'));
+  assert.equal(follow.response_seconds, null); assert.equal(follow.kpi_points, 0);
+  assert.ok(me.kpi_points >= 10 && me.scored_replies < me.replies);
+  assert.deepEqual(log.json.kpi_tiers.map((t) => t.points), [10, 7, 4, 2, 1]);
+  assert.equal((await http('GET', '/v1/reply-log?kind=sms')).status, 400);
+  await http('PATCH', `/v1/users/${meId}`, { body: { name: 'Reyner', branch: '' } });
+});
+
 await step('webhooks: verify challenge, reject bad signature', async () => {
   const v = await fetch(`${B}/webhooks/instagram?hub.mode=subscribe&hub.verify_token=lrmsmm-verify&hub.challenge=12345`).then((r) => r.text());
   assert.equal(v, '12345');
