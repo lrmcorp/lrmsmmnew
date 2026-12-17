@@ -23,7 +23,7 @@ let cookie = '';
 const results = [];
 async function step(name, fn) {
   try { await fn(); results.push(['✓', name]); console.log('✓', name); }
-  catch (e) { results.push(['✗', name]); console.error('✗', name, '\n ', e.message); process.exitCode = 1; }
+  catch (e) { results.push(['✗', name]); console.error('✗', name, '\n ', process.env.E2E_STACK ? e.stack : e.message); process.exitCode = 1; }
 }
 async function http(method, p, { body, headers = {}, raw, auth } = {}) {
   const h = { ...headers };
@@ -968,6 +968,73 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
       assert.equal((await http('GET', '/v1/stories/mentions')).status, 200);
       assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r4', source: mine.source, account_ids: [target.id] } })).status, 201);
       assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r5', source: mine.source, account_ids: [igs.find((a) => a.id !== target.id).id] } })).status, 404, 'only assigned accounts');
+    });
+  }
+});
+
+await step('AI reply drafts from Lorium learn from reply knowledge and staff corrections', async () => {
+  // The REST rate limit (120/min per user) is shared by the whole suite: start this step with headroom.
+  const me = await http('GET', '/v1/me');
+  if (Number(me.headers.get('ratelimit-remaining')) < 60) await new Promise((r) => setTimeout(r, (Number(me.headers.get('ratelimit-reset')) + 1) * 1000));
+  const { loriumMock } = await import('../src/services/lorium-mock.js');
+  const accs = (await http('GET', '/v1/accounts')).json.data.filter((a) => a.platform === 'instagram' && a.status === 'active');
+  const acc = accs[0];
+  assert.equal((await http('GET', '/v1/ai-replies/status')).json.configured, false);
+  const sim = (from, text) => fetch(`${B}/__mock/ig/simulate/dm`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: acc.username, owner_id: acc.platform_user_id, from, text, webhook: false }) });
+  const { syncAllMessages } = await import('../src/services/messages.js');
+  await sim('lorium_fan', 'Kak harga paket 10x kelas pilates berapa?');
+  await syncAllMessages();
+  const cl = await http('GET', `/v1/conversations?account_id=${acc.id}`); assert.ok(cl.json.data, JSON.stringify(cl.json).slice(0, 300));
+  const conv = cl.json.data.find((c) => c.participant.username === 'lorium_fan');
+  assert.ok(conv);
+  assert.equal((await http('POST', `/v1/conversations/${conv.id}/ai-draft`, { body: {} })).json.error.code, 'lorium_not_configured');
+  // Owner connects Lorium; the token is never returned.
+  assert.equal((await http('PUT', '/v1/admin/lorium', { body: { token: 'short' } })).status, 400);
+  const saved = await http('PUT', '/v1/admin/lorium', { body: { token: 'mock-lorium-token-0123456789' } });
+  assert.equal(saved.json.configured, true);
+  assert.ok(!JSON.stringify((await http('GET', '/v1/admin/lorium')).json).includes('mock-lorium-token-0123456789'));
+  assert.equal((await http('POST', '/v1/admin/lorium/test')).json.reply, 'OK');
+  // Reply knowledge keeps every revision.
+  await http('PUT', `/v1/accounts/${acc.id}/reply-knowledge`, { body: { body: 'Paket 10x Rp1.200.000' } });
+  const k = await http('PUT', `/v1/accounts/${acc.id}/reply-knowledge`, { body: { body: 'Paket 10x Rp1.500.000 berlaku 3 bulan' } });
+  assert.match(k.json.body, /1\.500\.000/);
+  assert.equal((await http('GET', `/v1/accounts/${acc.id}/reply-knowledge/versions`)).json.data.length, 2);
+  // Draft: reads the newest knowledge and the conversation.
+  const d1 = await http('POST', `/v1/conversations/${conv.id}/ai-draft`, { body: {} });
+  assert.equal(d1.status, 200, JSON.stringify(d1.json));
+  assert.match(d1.json.draft, /Rp1\.500\.000/);
+  const prompt1 = loriumMock.last.messages[0].content;
+  assert.match(prompt1, /harga paket 10x/);
+  assert.equal(loriumMock.last.agent_id, 'lorium');
+  // Staff corrects the draft and sends it: the correction is learned.
+  const final = 'Halo Kak! Paket 10x Rp1.500.000, berlaku 3 bulan. Mau dijadwalkan kelas pertamanya?';
+  const sent = await http('POST', `/v1/conversations/${conv.id}/messages`, { body: { text: final, ai_draft_text: d1.json.draft } });
+  assert.equal(sent.status, 201);
+  const learned = one("SELECT * FROM reply_learning WHERE account_id=? ORDER BY created_at DESC LIMIT 1", acc.id);
+  assert.equal(learned.edited, 1);
+  assert.equal(learned.final_text, final, 'stored without the signature');
+  assert.match(learned.customer_text, /harga paket 10x/);
+  assert.equal(one("SELECT ai_draft FROM reply_log WHERE kind='dm' AND source_id=? ORDER BY replied_at DESC LIMIT 1", conv.id).ai_draft, 1);
+  // A similar question later: the draft request carries the team's correction.
+  await sim('another_fan', 'Halo, paket 10x pilates harganya berapa ya?');
+  await syncAllMessages();
+  const cl2 = await http('GET', `/v1/conversations?account_id=${acc.id}`); assert.ok(cl2.json.data, JSON.stringify(cl2.json).slice(0, 300));
+  const conv2 = cl2.json.data.find((c) => c.participant.username === 'another_fan');
+  assert.equal((await http('POST', `/v1/conversations/${conv2.id}/ai-draft`, { body: {} })).status, 200);
+  const prompt2 = loriumMock.last.messages[0].content;
+  assert.match(prompt2, /HOW THE TEAM ANSWERED/);
+  assert.ok(prompt2.includes(final), 'the corrected reply is used as an example');
+  assert.match(prompt2, /AI draft \(corrected\)/);
+  // Admins can draft for their assigned account.
+  const dewi = one("SELECT id FROM users WHERE email='dewi@hrgroup.id'");
+  if (dewi) {
+    await http('PUT', `/v1/users/${dewi.id}/accounts`, { body: { account_ids: [acc.id] } });
+    await asCookie('', async () => {
+      await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
+      assert.equal((await http('GET', '/v1/ai-replies/status')).json.configured, true);
+      assert.equal((await http('POST', `/v1/conversations/${conv2.id}/ai-draft`, { body: {} })).status, 200);
+      assert.equal((await http('GET', `/v1/accounts/${acc.id}/reply-knowledge`)).status, 200);
+      assert.equal((await http('GET', '/v1/admin/lorium')).status, 403);
     });
   }
 });

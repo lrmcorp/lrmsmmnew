@@ -10,6 +10,7 @@ import * as media from '../services/media.js';
 import * as videoEditor from '../services/video-editor/jobs.js';
 import { listReplies } from '../services/reply-log.js';
 import * as stories from '../services/stories.js';
+import * as lorium from '../services/lorium.js';
 import { signatureFor } from '../services/signature.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
@@ -101,6 +102,8 @@ const CHAT_ADMIN_ALLOW = [
   ['*', /^\/messages\/(sync|sync-status|unreplied)$/],
   ['*', /^\/comments(?:\/|$)/],
   ['*', /^\/stories(?:\/|$)/],
+  ['GET', /^\/ai-replies\/status$/],
+  ['*', /^\/accounts\/[^/]+\/reply-knowledge(?:\/versions)?$/],
 ];
 api.use((req, _res, next) => {
   if (!isChatAdmin(req.auth.user)) return next();
@@ -399,8 +402,9 @@ api.post('/comments/sync', W, async (req, res) => {
   for (const a of all("SELECT * FROM accounts WHERE status='active'")) if (scopeOf(U(req)) === null || scopeOf(U(req)).includes(a.id)) n += await eng.syncAccountComments(a);
   res.json({ synced: n });
 });
+const draftText = (b) => (typeof b?.ai_draft_text === 'string' && b.ai_draft_text.trim() ? b.ai_draft_text.slice(0, 2000) : null);
 api.post('/comments/:id/reply', W, async (req, res) => {
-  const r = await eng.replyToComment(req.params.id, req.body?.message, U(req));
+  const r = await eng.replyToComment(req.params.id, req.body?.message, U(req), { aiDraftText: draftText(req.body) });
   audit(req.auth, 'comment.reply', 'comment', req.params.id, { text: String(req.body?.message).slice(0, 200) });
   res.json(r);
 });
@@ -415,7 +419,7 @@ api.patch('/comments/:id', W, (req, res) => res.json(eng.setCommentStatus(req.pa
 api.get('/conversations', (req, res) => res.json(msgs.listConversations(U(req), req.query)));
 api.get('/conversations/:id', (req, res) => res.json(msgs.getConversation(U(req), req.params.id, req.query)));
 api.post('/conversations/:id/messages', W, async (req, res) => {
-  const r = await msgs.sendMessage(U(req), req.params.id, req.body?.text);
+  const r = await msgs.sendMessage(U(req), req.params.id, req.body?.text, { aiDraftText: draftText(req.body) });
   audit(req.auth, 'message.send', 'conversation', req.params.id, { to: `@${r.participant.username}`, text: String(req.body?.text).slice(0, 200) });
   res.status(201).json(r);
 });
@@ -553,6 +557,25 @@ api.get('/admin/failed-posts', requireOwner, (req, res) => res.json({
 // comments, and subscribe the existing ones after the Meta app is configured.
 // Reply audit trail: who answered which customer, for which account, and how
 // long after the customer wrote.
+// AI reply drafts (Lorium). Drafts only: staff always send.
+api.get('/ai-replies/status', sessionOnly, (_req, res) => res.json({ configured: lorium.loriumInfo().configured }));
+api.post('/conversations/:id/ai-draft', sessionOnly, W, async (req, res) => res.json(await lorium.draftForConversation(U(req), req.params.id)));
+api.post('/comments/:id/ai-draft', sessionOnly, W, async (req, res) => res.json(await lorium.draftForComment(U(req), req.params.id)));
+api.get('/accounts/:id/reply-knowledge', sessionOnly, (req, res) => res.json({ ...lorium.getKnowledge(U(req), req.params.id), learning: lorium.learningStats(U(req), req.params.id) }));
+api.put('/accounts/:id/reply-knowledge', sessionOnly, W, (req, res) => {
+  const r = lorium.saveKnowledge(U(req), req.params.id, req.body?.body);
+  audit(req.auth, 'reply_knowledge.update', 'account', req.params.id, { length: r.body.length });
+  res.json(r);
+});
+api.get('/accounts/:id/reply-knowledge/versions', sessionOnly, (req, res) => res.json({ data: lorium.knowledgeVersions(U(req), req.params.id) }));
+api.get('/admin/lorium', sessionOnly, requireOwner, (_req, res) => res.json(lorium.loriumInfo()));
+api.put('/admin/lorium', sessionOnly, requireOwner, (req, res) => {
+  const r = lorium.saveLorium(req.body || {});
+  audit(req.auth, 'lorium.update', 'settings', 'lorium', { base_url: r.base_url, agent_id: r.agent_id, token_changed: req.body?.token !== undefined });
+  res.json(r);
+});
+api.post('/admin/lorium/test', sessionOnly, requireOwner, async (_req, res) => res.json(await lorium.testLorium()));
+
 // Instagram Story reposts (Owners, Representatives and Admins, for their accounts).
 api.get('/stories/mentions', sessionOnly, (req, res) => res.json({ data: stories.listMentions(U(req), { account_id: req.query.account_id }) }));
 api.get('/stories/live', sessionOnly, async (req, res) => res.json({ data: await stories.listOwnStories(U(req), String(req.query.account_id || '')) }));

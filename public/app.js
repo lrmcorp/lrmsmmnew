@@ -3,8 +3,10 @@ import { workspacePages } from './workspace-pages.js';
 import { aiPlansPanel } from './ai-plans.js';
 import { videoEditorPage } from './video-editor.js';
 import { webhooksPanel } from './webhooks-panel.js';
+import { loriumPanel } from './lorium-panel.js';
 import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
+import { openReplyKnowledge } from './reply-knowledge.js';
 import { contentWorkspace } from './content-workspace.js';
 import { generatorWorkspace } from './generator-workspace.js';
 import { t } from './strings.en.js';
@@ -3771,6 +3773,7 @@ async function pageInbox() {
     go(`/inbox?${n}`);
   };
   const listWrap = h('div');
+  const aiReady = await api('GET', '/v1/ai-replies/status').then(r => !!r.configured, () => false);
   async function draw() {
     const [{
       data: rawData
@@ -3800,8 +3803,10 @@ async function pageInbox() {
           e.currentTarget.disabled = true;
           try {
             await api('POST', `/v1/comments/${c.id}/reply`, {
-              message: reply.value
+              message: reply.value,
+              ...(aiDrafts['c:' + c.id] ? { ai_draft_text: aiDrafts['c:' + c.id] } : {})
             });
+            delete aiDrafts['c:' + c.id];
             toast(t("ui.copy.0297"));
             draw();
             live.refresh();
@@ -3855,7 +3860,34 @@ async function pageInbox() {
         class: 'replies'
       }, h('b', {}, t("ui.copy.0298")), r.text)), h('div', {
         class: 'reply-box'
-      }, reply, sendBtn), h('div', {
+      }, reply, sendBtn), accnt?.platform === 'instagram' ? h('div', {
+        class: 'ai-row'
+      }, h('button', {
+        class: 'btn sm',
+        type: 'button',
+        disabled: !aiReady,
+        title: aiReady ? 'Lorium writes a draft. Check it before replying.' : 'AI drafts are not connected yet. An Owner adds the Lorium token in API & AI.',
+        onclick: async e => {
+          const b = e.currentTarget;
+          b.disabled = true;
+          b.textContent = 'Drafting…';
+          try {
+            const r = await api('POST', `/v1/comments/${c.id}/ai-draft`, {});
+            reply.value = r.draft;
+            aiDrafts['c:' + c.id] = r.draft;
+            reply.focus();
+          } catch (x) {
+            toast(errMsg(x), true);
+          } finally {
+            b.disabled = !aiReady;
+            b.replaceChildren(icon('bolt'), ' Draft with AI');
+          }
+        }
+      }, icon('bolt'), ' Draft with AI'), h('button', {
+        class: 'btn sm ghost',
+        type: 'button',
+        onclick: () => openReplyKnowledge({ h, api, errMsg, modal, toast }, accnt)
+      }, 'Reply knowledge')) : null, h('div', {
         class: 'row',
         style: {
           marginTop: '6px'
@@ -3962,6 +3994,9 @@ async function pageInbox() {
 
 // ---------------- messages (Instagram DM) ----------------
 const drafts = {};
+// The untouched AI draft per conversation or comment, sent along so the server
+// can learn from what staff changed.
+const aiDrafts = {};
 function waitBadge(c) {
   if (!c.needs_reply || c.waiting_minutes == null) return null;
   const m = c.waiting_minutes;
@@ -3982,6 +4017,7 @@ async function pageMessages(convId) {
   await loadAccounts();
   // Server adds the sender's signature to every reply; show it so it is no surprise.
   const mySignature = await api('GET', '/v1/me').then(r => r.user?.signature || '', () => '');
+  const aiReady = await api('GET', '/v1/ai-replies/status').then(r => !!r.configured, () => false);
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const filter = q.get('f') || 'all';
   const acc = q.get('a') || '';
@@ -4144,15 +4180,44 @@ async function pageMessages(convId) {
     }, t("msg.send"));
     updateWindow();
     windowTimer = setInterval(updateWindow, 30000);
+    const aiBtn = h('button', {
+      class: 'btn sm',
+      type: 'button',
+      disabled: !aiReady,
+      title: aiReady ? 'Lorium writes a draft from this account’s reply knowledge and past replies. Check it before sending.' : 'AI drafts are not connected yet. An Owner adds the Lorium token in API & AI.',
+      onclick: async () => {
+        aiBtn.disabled = true;
+        aiBtn.textContent = 'Drafting…';
+        try {
+          const r = await api('POST', `/v1/conversations/${c.id}/ai-draft`, {});
+          ta.value = r.draft;
+          drafts[c.id] = r.draft;
+          aiDrafts[c.id] = r.draft;
+          ta.focus();
+        } catch (e) {
+          toast(errMsg(e), true);
+        } finally {
+          aiBtn.disabled = !aiReady;
+          aiBtn.replaceChildren(icon('bolt'), ' Draft with AI');
+        }
+      }
+    }, icon('bolt'), ' Draft with AI');
+    const knowledgeBtn = h('button', {
+      class: 'btn sm ghost',
+      type: 'button',
+      onclick: () => openReplyKnowledge({ h, api, errMsg, modal, toast }, { id: c.account_id, username: c.account_username })
+    }, 'Reply knowledge');
     async function send() {
       const text = ta.value.trim();
       if (!text) return;
       sendBtn.disabled = true;
       try {
         await api('POST', `/v1/conversations/${c.id}/messages`, {
-          text
+          text,
+          ...(aiDrafts[c.id] ? { ai_draft_text: aiDrafts[c.id] } : {})
         });
         drafts[c.id] = '';
+        delete aiDrafts[c.id];
         toast(t("ui.copy.0323"));
         await Promise.all([drawThread(), drawList()]);
         live.refresh();
@@ -4198,6 +4263,8 @@ async function pageMessages(convId) {
     }, t("ui.copy.0324"))), box, c.can_reply ? h('div', {
       class: 'dm-compose-wrap'
     }, h('div', {
+      class: 'ai-row'
+    }, aiBtn, knowledgeBtn), h('div', {
       class: 'dm-compose'
     }, ta, sendBtn), mySignature ? h('p', {
       class: 'faint small dm-signature'
@@ -4910,7 +4977,7 @@ async function pageDeveloper() {
   // plan belongs here too. Same component as Personal settings, so the two can
   // never drift; only one route is mounted at a time.
   const plansPanel = aiPlansPanel({ h, api, toast, errMsg, title: 'Your ChatGPT plan' });
-  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, h('div', {
+  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, h('div', {
     class: 'panel'
   }, h('h2', {}, t("ui.copy.0383")), h('p', {
     class: 'muted'
