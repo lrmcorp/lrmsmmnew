@@ -11,6 +11,7 @@ import * as videoEditor from '../services/video-editor/jobs.js';
 import { listReplies } from '../services/reply-log.js';
 import * as stories from '../services/stories.js';
 import * as lorium from '../services/lorium.js';
+import * as hrdKpi from '../services/hrd-kpi.js';
 import { signatureFor } from '../services/signature.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
@@ -575,6 +576,21 @@ api.put('/admin/lorium', sessionOnly, requireOwner, (req, res) => {
   res.json(r);
 });
 api.post('/admin/lorium/test', sessionOnly, requireOwner, async (_req, res) => res.json(await lorium.testLorium()));
+api.get('/admin/hrd-kpi', sessionOnly, requireOwner, (req, res) => {
+  const out = hrdKpi.hrdKpiInfo();
+  if (req.query.fromDate && req.query.toDate) out.preview = hrdKpi.replyKpi({ fromDate: req.query.fromDate, toDate: req.query.toDate });
+  res.json(out);
+});
+api.post('/admin/hrd-kpi/secret', sessionOnly, requireOwner, (req, res) => {
+  const r = hrdKpi.rotateHrdKpiSecret();
+  audit(req.auth, 'hrd_kpi.secret_created', 'settings', 'hrd-kpi', {});
+  res.json(r);
+});
+api.delete('/admin/hrd-kpi/secret', sessionOnly, requireOwner, (req, res) => {
+  const r = hrdKpi.clearHrdKpiSecret();
+  audit(req.auth, 'hrd_kpi.secret_removed', 'settings', 'hrd-kpi', {});
+  res.json(r);
+});
 
 // Instagram Story reposts (Owners, Representatives and Admins, for their accounts).
 api.get('/stories/mentions', sessionOnly, (req, res) => res.json({ data: stories.listMentions(U(req), { account_id: req.query.account_id }) }));
