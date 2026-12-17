@@ -1039,6 +1039,46 @@ await step('AI reply drafts from Lorium learn from reply knowledge and staff cor
   }
 });
 
+await step('Fast-reply KPI points reach HRD through a signed pull', async () => {
+  const crypto = await import('node:crypto');
+  const dewi = one("SELECT id FROM users WHERE email='dewi@hrgroup.id'");
+  const acc = (await http('GET', '/v1/accounts')).json.data.find((a) => a.platform === 'instagram');
+  // Two replies by Dewi (HRD id 501 in the mock): 3 minutes -> 10 points, 2 hours -> 2 points.
+  run("UPDATE users SET hrd_user_id=501 WHERE id=?", dewi.id);
+  const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const ins = (secs) => run("INSERT INTO reply_log(id,kind,account_id,user_id,user_name,user_branch,customer,source_id,inbound_at,replied_at,response_seconds,text,ai_draft) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0)",
+    'rl_kpi_' + secs, 'dm', acc.id, dewi.id, 'Dewi', 'Daily Dose', 'fan', 'src_' + secs, new Date(Date.now() - secs * 1000).toISOString(), new Date().toISOString(), secs, 'ok');
+  ins(180); ins(7200);
+  const path = `/integrations/hrd/reply-kpi?fromDate=${day}&toDate=${day}`;
+  const pull = (secret, ts = Math.floor(Date.now() / 1000), p = path) => fetch(B + p, { headers: { 'X-HRG-Timestamp': String(ts), 'X-HRG-Signature': crypto.createHmac('sha256', secret).update(`${ts}.${p}`).digest('hex') } });
+  assert.equal((await pull('x'.repeat(20))).status, 503, 'not linked until an Owner creates the secret');
+  assert.equal((await http('GET', '/v1/admin/hrd-kpi')).json.configured, false);
+  const made = await http('POST', '/v1/admin/hrd-kpi/secret', { body: {} });
+  assert.equal(made.status, 200);
+  const secret = made.json.secret;
+  assert.match(secret, /^hrgkpi_[0-9a-f]{48}$/);
+  assert.ok(!JSON.stringify((await http('GET', '/v1/admin/hrd-kpi')).json).includes(secret), 'the secret is shown only once');
+  assert.equal((await pull('wrong-secret-0123456789')).status, 401);
+  assert.equal((await pull(secret, Math.floor(Date.now() / 1000) - 900)).status, 401, 'old signatures are refused');
+  const r = await pull(secret);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  const e = body.employees.find((x) => x.hris_user_id === 501);
+  assert.ok(e, JSON.stringify(body).slice(0, 400));
+  assert.equal(e.kpi_points, 12);
+  assert.equal(e.scored_replies, 2);
+  assert.equal(e.within_5_minutes, 1);
+  assert.equal(e.score, 60, 'average 6 of 10 points -> 60');
+  assert.equal(e.email, 'dewi@hrgroup.id');
+  const bad = `/integrations/hrd/reply-kpi?fromDate=2026-01-01&toDate=2026-12-31`;
+  assert.equal((await pull(secret, undefined, bad)).status, 400, 'ranges over 62 days are refused');
+  assert.ok((await http('GET', '/v1/admin/hrd-kpi')).json.last_pull_at);
+  await asCookie('', async () => {
+    await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
+    assert.equal((await http('POST', '/v1/admin/hrd-kpi/secret', { body: {} })).status, 403);
+  });
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;

@@ -1,0 +1,358 @@
+diff --git a/.env.example b/.env.example
+index 1b7e026..102473e 100644
+--- a/.env.example
++++ b/.env.example
+@@ -68,6 +68,9 @@ VITE_APP_NAME="${APP_NAME}"
+ # Time Tracking: alamat server time-tracking/ dan rahasia yang sama dengan HRIS_WEBHOOK_SECRET di sana
+ TIME_TRACKING_URL=
+ TIME_TRACKING_SECRET=
++# KPI balas cepat chat Instagram dari LRMsmm (API & AI > Fast-reply KPI for HRD)
++LRMSMM_KPI_URL=
++LRMSMM_KPI_SECRET=
+ 
+ # SSO HR Group (Keycloak). WAJIB diisi di server produksi. Bila kosong, alamat bawaan
+ # localhost dipakai dan tombol SSO di hrd.hrgroup.id diarahkan ke localhost:8080.
+diff --git a/app/Services/KpiService.php b/app/Services/KpiService.php
+index 886ca70..f0a01b0 100644
+--- a/app/Services/KpiService.php
++++ b/app/Services/KpiService.php
+@@ -15,16 +15,24 @@
+  * - Kehadiran 50%: hari masuk / (hari masuk + alfa).
+  * - Ketepatan waktu 20%: 1 - (jumlah telat / hari masuk).
+  * - Aktivitas komputer 30%: skor KPI dari aplikasi Time Tracking.
++ * - Balas chat cepat 30%: rata-rata poin balasan DM/komentar Instagram di LRMsmm
++ *   (10 poin bila dibalas <= 5 menit ... 0 poin bila > 24 jam), dikali 10.
++ * Bonus balas cepat: +1 skor per 20 poin balasan, maksimal +10. Skor akhir maksimal 100.
+  * Komponen yang datanya tidak ada (misal karyawan tanpa komputer) tidak dihitung,
+  * dan bobotnya dibagi ke komponen lain.
+  */
+ class KpiService
+ {
+-    public const WEIGHTS = ['attendance' => 50, 'punctuality' => 20, 'computer' => 30];
++    public const WEIGHTS = ['attendance' => 50, 'punctuality' => 20, 'computer' => 30, 'social' => 30];
++
++    public const SOCIAL_BONUS_MAX = 10.0;
++
++    public const SOCIAL_POINTS_PER_BONUS = 20;
+ 
+     public function __construct(
+         private AttendanceRecapService $recap,
+         private TimeTrackingKpiClient $tracker,
++        private SocialReplyKpiClient $social,
+     ) {}
+ 
+     /**
+@@ -37,6 +45,7 @@ public function build(Collection $branches, string $month, ?int $onlyUserId = nu
+         $rows = [];
+         $trackerOk = false;
+         $trackedByRange = [];
++        $socialByRange = [];
+         foreach ($branches as $branch) {
+             $recap = $this->recap->build((int) $branch->id, $month);
+             $from = $recap['range']['start']->toDateString();
+@@ -46,6 +55,9 @@ public function build(Collection $branches, string $month, ?int $onlyUserId = nu
+                 $trackedByRange[$rangeKey] = $this->tracker->forRangeBundle($from, $to, $forceRefresh);
+             }
+             $tracked = $trackedByRange[$rangeKey];
++            if (! array_key_exists($rangeKey, $socialByRange)) {
++                $socialByRange[$rangeKey] = $this->social->forRange($from, $to, $forceRefresh);
++            }
+             $trackerOk = $trackerOk || $tracked !== null;
+             foreach ($recap['rows'] as $r) {
+                 $emp = $r['employee'];
+@@ -58,7 +70,7 @@ public function build(Collection $branches, string $month, ?int $onlyUserId = nu
+                     $empTracked = $tracked['by_id'][(int) $emp->id]
+                         ?? ($empEmail !== '' ? ($tracked['by_email'][$empEmail] ?? null) : null);
+                 }
+-                $rows[] = $this->row($r, $branch, $empTracked);
++                $rows[] = $this->row($r, $branch, $empTracked, SocialReplyKpiClient::pick($socialByRange[$rangeKey], (int) $emp->id, $emp->email));
+             }
+         }
+ 
+@@ -119,7 +131,8 @@ public function detail(User $employee, Branch $branch, string $month, ?string $d
+             ];
+         }
+ 
+-        $kpiRow = $this->row($empRecap, $branch, $trackedForRow);
++        $social = SocialReplyKpiClient::pick($this->social->forRange($from, $to), (int) $employee->id, $employee->email);
++        $kpiRow = $this->row($empRecap, $branch, $trackedForRow, $social);
+ 
+         $timeline = [];
+         $qLow = strtolower(trim((string) $activityQuery));
+@@ -287,14 +300,18 @@ private function applyFiltersAndSort(array $rows, array $filters): array
+      * @param  array<string, mixed>|null  $t
+      * @return array<string, mixed>
+      */
+-    private function row(array $r, Branch $branch, ?array $t): array
++    private function row(array $r, Branch $branch, ?array $t, ?array $s = null): array
+     {
++        $socialScored = $s !== null && (int) ($s['scored_replies'] ?? 0) > 0;
++        $socialPoints = $s !== null ? (int) ($s['kpi_points'] ?? 0) : 0;
++        $bonus = $socialScored ? min(self::SOCIAL_BONUS_MAX, round($socialPoints / self::SOCIAL_POINTS_PER_BONUS, 1)) : 0.0;
+         $present = (int) $r['present_total'];
+         $alfa = (int) $r['counts']['A'];
+         $parts = [
+             'attendance' => ($present + $alfa) > 0 ? $present / ($present + $alfa) * 100 : null,
+             'punctuality' => $present > 0 ? max(0, 1 - $r['late_count'] / $present) * 100 : null,
+             'computer' => $t !== null && (int) ($t['active_seconds'] ?? 0) > 0 ? (float) $t['score'] : null,
++            'social' => $socialScored && is_numeric($s['score'] ?? null) ? (float) $s['score'] : null,
+         ];
+         $weight = 0;
+         $sum = 0.0;
+@@ -356,8 +373,13 @@ private function row(array $r, Branch $branch, ?array $t): array
+             ] : null,
+             'agent_state' => $t !== null && is_string($t['agent_state'] ?? null) ? $t['agent_state'] : 'none',
+             'last_seen' => $t['last_seen'] ?? null,
++            'social_replies' => $s !== null ? (int) ($s['replies'] ?? 0) : null,
++            'social_points' => $s !== null ? $socialPoints : null,
++            'social_fast' => $s !== null ? (int) ($s['within_5_minutes'] ?? 0) : null,
++            'social_median_seconds' => $s !== null && is_numeric($s['median_response_seconds'] ?? null) ? (int) $s['median_response_seconds'] : null,
++            'social_bonus' => $bonus,
+             'parts' => array_map(fn ($v) => $v === null ? null : round($v, 1), $parts),
+-            'score' => $weight > 0 ? round($sum / $weight, 1) : null,
++            'score' => $weight > 0 ? min(100.0, round($sum / $weight + $bonus, 1)) : null,
+         ];
+     }
+ 
+diff --git a/app/Services/SocialReplyKpiClient.php b/app/Services/SocialReplyKpiClient.php
+new file mode 100644
+index 0000000..eeb1f3a
+--- /dev/null
++++ b/app/Services/SocialReplyKpiClient.php
+@@ -0,0 +1,101 @@
++<?php
++
++namespace App\Services;
++
++use Illuminate\Support\Facades\Cache;
++use Illuminate\Support\Facades\Http;
++use Illuminate\Support\Facades\Log;
++use Throwable;
++
++/**
++ * Poin KPI balas cepat chat media sosial (DM & komentar Instagram) dari LRMsmm.
++ * Permintaan GET ditandatangani HMAC-SHA256 atas "{timestamp}.{path?query}",
++ * sama seperti Time Tracking. Hasil di-cache 10 menit. Bila LRMsmm tidak diatur
++ * atau gagal, mengembalikan null dan KPI tetap dihitung tanpa komponen ini.
++ */
++class SocialReplyKpiClient
++{
++    public function configured(): bool
++    {
++        return (string) config('services.lrmsmm_kpi.url') !== '' && (string) config('services.lrmsmm_kpi.secret') !== '';
++    }
++
++    /**
++     * @return array{by_id: array<int, array<string, mixed>>, by_email: array<string, array<string, mixed>>}|null
++     */
++    public function forRange(string $fromDate, string $toDate, bool $forceRefresh = false): ?array
++    {
++        if (! $this->configured()) {
++            return null;
++        }
++        $key = "lrmsmm-kpi-v1:{$fromDate}:{$toDate}";
++        if ($forceRefresh) {
++            Cache::forget($key);
++        } elseif (Cache::has($key)) {
++            return Cache::get($key);
++        }
++        $data = $this->fetch($fromDate, $toDate);
++        if ($data !== null) {
++            Cache::put($key, $data, 600);
++        }
++
++        return $data;
++    }
++
++    /**
++     * @param  array{by_id: array<int, array<string, mixed>>, by_email: array<string, array<string, mixed>>}|null  $bundle
++     * @return array<string, mixed>|null
++     */
++    public static function pick(?array $bundle, int $userId, ?string $email): ?array
++    {
++        if ($bundle === null) {
++            return null;
++        }
++        $email = $email ? strtolower(trim($email)) : '';
++
++        return $bundle['by_id'][$userId] ?? ($email !== '' ? ($bundle['by_email'][$email] ?? null) : null);
++    }
++
++    private function fetch(string $fromDate, string $toDate): ?array
++    {
++        $base = rtrim((string) config('services.lrmsmm_kpi.url'), '/');
++        $pathQuery = '/integrations/hrd/reply-kpi?fromDate=' . $fromDate . '&toDate=' . $toDate;
++        $timestamp = (string) now()->timestamp;
++        $signature = hash_hmac('sha256', $timestamp . '.' . $pathQuery, (string) config('services.lrmsmm_kpi.secret'));
++
++        try {
++            $response = Http::connectTimeout(2)->timeout(8)
++                ->withHeaders(['X-HRG-Timestamp' => $timestamp, 'X-HRG-Signature' => $signature])
++                ->get($base . $pathQuery);
++            if (! $response->successful()) {
++                Log::warning('LRMsmm menolak permintaan KPI balas cepat.', ['status' => $response->status()]);
++
++                return null;
++            }
++            $employees = $response->json('employees');
++        } catch (Throwable $e) {
++            Log::warning('Ambil KPI balas cepat dari LRMsmm gagal.', ['error' => $e->getMessage()]);
++
++            return null;
++        }
++        if (! is_array($employees)) {
++            return null;
++        }
++
++        $byId = [];
++        $byEmail = [];
++        foreach ($employees as $e) {
++            if (! is_array($e)) {
++                continue;
++            }
++            if (is_int($e['hris_user_id'] ?? null)) {
++                $byId[$e['hris_user_id']] = $e;
++            } elseif (is_string($e['email'] ?? null) && trim($e['email']) !== '') {
++                // Staf yang belum login LRMsmm lewat HRD dicocokkan dengan email.
++                $byEmail[strtolower(trim($e['email']))] ??= $e;
++            }
++        }
++
++        return ['by_id' => $byId, 'by_email' => $byEmail];
++    }
++}
+diff --git a/config/services.php b/config/services.php
+index 15255d0..038a983 100644
+--- a/config/services.php
++++ b/config/services.php
+@@ -30,6 +30,12 @@
+ 
+     // Server Time Tracking (modul time-tracking/): notifikasi absen masuk/pulang
+     // untuk komputer bersama & sinkronisasi karyawan. Kosongkan untuk menonaktifkan.
++    // KPI balas cepat chat Instagram dari LRMsmm (lrmsosmed.playgo.id).
++    'lrmsmm_kpi' => [
++        'url' => env('LRMSMM_KPI_URL'),
++        'secret' => env('LRMSMM_KPI_SECRET'),
++    ],
++
+     'time_tracking' => [
+         'url' => env('TIME_TRACKING_URL'),
+         'public_url' => env('TIME_TRACKING_PUBLIC_URL'),
+diff --git a/resources/views/kpi-show.blade.php b/resources/views/kpi-show.blade.php
+index b50dd2e..7fcb4cf 100644
+--- a/resources/views/kpi-show.blade.php
++++ b/resources/views/kpi-show.blade.php
+@@ -83,6 +83,7 @@
+                     ['attendance', 'Kehadiran', "{$r['present']} hari masuk · {$r['alfa']} alfa · {$r['leave']} I/S/C"],
+                     ['punctuality', 'Ketepatan Waktu', "{$r['late']} kali telat dari {$r['present']} masuk"],
+                     ['computer', 'Aktivitas Komputer', $r['active_hours'] !== null ? ($fmt($r['active_hours']) . ' jam aktif · ' . $fmt($r['productive_pct']) . '% produktif') : 'Belum ada aktivitas terekam'],
++                    ['social', 'Balas Chat Cepat', ($r['social_replies'] ?? null) ? ($r['social_replies'] . ' balasan · ' . $r['social_points'] . ' poin · ' . $r['social_fast'] . ' dibalas <= 5 menit' . ($r['social_bonus'] > 0 ? ' · bonus +' . $fmt($r['social_bonus']) : '')) : 'Belum ada balasan chat dari LRMsmm'],
+                 ] as [$key, $title, $desc])
+                     <div>
+                         <div class="flex items-center justify-between text-xs">
+diff --git a/resources/views/kpi.blade.php b/resources/views/kpi.blade.php
+index add1c30..fa41611 100644
+--- a/resources/views/kpi.blade.php
++++ b/resources/views/kpi.blade.php
+@@ -85,8 +85,11 @@ class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hov
+                                 $me['mouse_moves'] !== null ? number_format($me['mouse_moves'], 0, ',', '.') . ' gerak mouse' : null,
+                             ]))
+                             : 'tidak dipakai';
++                        $socialDetail = ($me['social_replies'] ?? null)
++                            ? $me['social_replies'] . ' balasan chat · ' . $me['social_points'] . ' poin · ' . $me['social_fast'] . ' dibalas <= 5 menit' . ($me['social_bonus'] > 0 ? ' · bonus +' . $fmt($me['social_bonus']) : '')
++                            : 'belum ada balasan chat dari LRMsmm';
+                     @endphp
+-                    @foreach([['attendance', 'Kehadiran', $me['present'] . ' masuk, ' . $me['alfa'] . ' alfa'], ['punctuality', 'Tepat waktu', $me['late'] . ' kali telat'], ['computer', 'Aktivitas komputer', $computerDetail]] as [$key, $name, $detail])
++                    @foreach([['attendance', 'Kehadiran', $me['present'] . ' masuk, ' . $me['alfa'] . ' alfa'], ['punctuality', 'Tepat waktu', $me['late'] . ' kali telat'], ['computer', 'Aktivitas komputer', $computerDetail], ['social', 'Balas chat cepat', $socialDetail]] as [$key, $name, $detail])
+                         <div>
+                             <div class="flex items-baseline justify-between gap-3 text-sm">
+                                 <dt class="font-bold text-slate-900">{{ $name }} <span class="font-medium text-slate-600">({{ $weights[$key] }}%)</span></dt>
+@@ -129,7 +132,7 @@ class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hov
+             <p class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-600">Belum ada jadwal di periode ini, jadi skor belum bisa dihitung.</p>
+         @endif
+     @else
+-    <p class="text-sm text-slate-600 -mt-3">Skor 0-100 = kehadiran {{ $weights['attendance'] }}% + tepat waktu {{ $weights['punctuality'] }}% + aktivitas komputer {{ $weights['computer'] }}%. Komponen tanpa data tidak dihitung dan bobotnya dibagi ke komponen lain.</p>
++    <p class="text-sm text-slate-600 -mt-3">Skor 0-100 = kehadiran {{ $weights['attendance'] }}% + tepat waktu {{ $weights['punctuality'] }}% + aktivitas komputer {{ $weights['computer'] }}% + balas chat cepat {{ $weights['social'] ?? 30 }}%, ditambah bonus balas cepat sampai +10 (maksimal skor 100). Komponen tanpa data tidak dihitung dan bobotnya dibagi ke komponen lain.</p>
+ 
+     @if($staff)
+         @foreach([['Per brand', $result['brands']], ['Per cabang', $result['branches']]] as [$title, $groups])
+@@ -314,7 +317,7 @@ class="w-full h-9 pl-11 pr-3 bg-white border border-slate-200 rounded-xl text-xs
+                         <td class="hidden sm:table-cell py-2.5 px-3 text-right tabular-nums" data-label="Kehadiran">{{ $fmt($r['parts']['attendance']) }}</td>
+                         <td class="hidden sm:table-cell py-2.5 px-3 text-right tabular-nums" data-label="Tepat waktu">{{ $fmt($r['parts']['punctuality']) }}</td>
+                         <td class="hidden sm:table-cell py-2.5 px-3 text-right tabular-nums" data-label="Komputer">{{ $fmt($r['parts']['computer']) }}</td>
+-                        <td class="hidden sm:table-cell py-2.5 px-3 text-right"><span class="px-2 py-0.5 rounded-lg font-extrabold tabular-nums {{ $tone($r['score']) }}">{{ $fmt($r['score']) }}</span></td>
++                        <td class="hidden sm:table-cell py-2.5 px-3 text-right"><span class="px-2 py-0.5 rounded-lg font-extrabold tabular-nums {{ $tone($r['score']) }}">{{ $fmt($r['score']) }}</span>@if(($r['social_bonus'] ?? 0) > 0)<span class="block text-[11px] font-semibold text-emerald-700">+{{ $fmt($r['social_bonus']) }} balas cepat</span>@endif</td>
+                         <td class="hidden sm:table-cell py-2.5 px-3 text-right whitespace-nowrap">
+                             <a
+                                 href="{{ route('kpi.show', ['userId' => $r['user_id'], 'month' => $month]) }}"
+diff --git a/tests/Feature/KpiPageTest.php b/tests/Feature/KpiPageTest.php
+index bd7ed9e..8be5915 100644
+--- a/tests/Feature/KpiPageTest.php
++++ b/tests/Feature/KpiPageTest.php
+@@ -77,6 +77,66 @@ public function test_score_combines_attendance_punctuality_and_computer_activity
+         });
+     }
+ 
++    public function test_fast_social_replies_from_lrmsmm_add_a_part_and_a_bonus(): void
++    {
++        config(['services.time_tracking.url' => null,
++            'services.lrmsmm_kpi.url' => 'https://smm.example.test', 'services.lrmsmm_kpi.secret' => 'rahasia-smm']);
++        Http::fake(['smm.example.test/*' => Http::response(['employees' => [
++            ['hris_user_id' => $this->ddoseEmp->id, 'email' => 'x@example.test', 'replies' => 14, 'scored_replies' => 12, 'kpi_points' => 72, 'within_5_minutes' => 5, 'median_response_seconds' => 420, 'score' => 60.0],
++            ['hris_user_id' => null, 'email' => strtoupper($this->limitlessEmp->email), 'replies' => 2, 'scored_replies' => 2, 'kpi_points' => 20, 'within_5_minutes' => 2, 'median_response_seconds' => 60, 'score' => 100.0],
++        ]])]);
++
++        $this->actingAsAdmin();
++        $res = $this->get('/kpi')->assertOk()->assertSee('balas chat cepat');
++        $rows = collect($res->viewData('result')['rows']);
++
++        // (50*75 + 20*66,67 + 30*60) / 100 = 68,8; bonus 72/20 = 3,6 -> 72,4
++        $vanessa = $rows->firstWhere('user_id', $this->ddoseEmp->id);
++        $this->assertSame(60.0, $vanessa['parts']['social']);
++        $this->assertSame(3.6, $vanessa['social_bonus']);
++        $this->assertSame(72.4, $vanessa['score']);
++        $res->assertSee('+3,6 balas cepat', false);
++
++        // Dicocokkan lewat email (belum ter-link id HRD); tanpa jadwal tetap null.
++        $fikri = $rows->firstWhere('user_id', $this->limitlessEmp->id);
++        $this->assertSame(100.0, $fikri['parts']['social']);
++        $this->assertSame(1.0, $fikri['social_bonus']);
++
++        Http::assertSent(function ($request) {
++            $ts = $request->header('X-HRG-Timestamp')[0];
++            $path = '/integrations/hrd/reply-kpi?fromDate=2026-11-21&toDate=2026-12-20';
++
++            return str_ends_with($request->url(), $path)
++                && hash_equals(hash_hmac('sha256', $ts . '.' . $path, 'rahasia-smm'), $request->header('X-HRG-Signature')[0]);
++        });
++    }
++
++    public function test_score_stays_at_most_100_with_the_bonus(): void
++    {
++        config(['services.time_tracking.url' => null,
++            'services.lrmsmm_kpi.url' => 'https://smm.example.test', 'services.lrmsmm_kpi.secret' => 'rahasia-smm']);
++        Http::fake(['smm.example.test/*' => Http::response(['employees' => [
++            ['hris_user_id' => $this->ddoseEmp->id, 'replies' => 80, 'scored_replies' => 80, 'kpi_points' => 800, 'within_5_minutes' => 80, 'median_response_seconds' => 30, 'score' => 100.0],
++        ]])]);
++        $this->actingAsAdmin();
++        $row = collect($this->get('/kpi')->assertOk()->viewData('result')['rows'])->firstWhere('user_id', $this->ddoseEmp->id);
++        $this->assertSame(10.0, $row['social_bonus']);
++        // (50*75 + 20*66,67 + 30*100)/100 = 80,8 + 10 = 90,8
++        $this->assertSame(90.8, $row['score']);
++    }
++
++    public function test_lrmsmm_outage_leaves_the_kpi_without_the_social_part(): void
++    {
++        config(['services.time_tracking.url' => null,
++            'services.lrmsmm_kpi.url' => 'https://smm.example.test', 'services.lrmsmm_kpi.secret' => 'rahasia-smm']);
++        Http::fake(['smm.example.test/*' => Http::response(['error' => 'down'], 503)]);
++        $this->actingAsAdmin();
++        $row = collect($this->get('/kpi')->assertOk()->viewData('result')['rows'])->firstWhere('user_id', $this->ddoseEmp->id);
++        $this->assertNull($row['parts']['social']);
++        $this->assertSame(0.0, $row['social_bonus']);
++        $this->assertSame(72.6, $row['score']);
++    }
++
+     public function test_without_tracker_the_score_uses_attendance_only(): void
+     {
+         config(['services.time_tracking.url' => null]);

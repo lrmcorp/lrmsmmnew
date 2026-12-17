@@ -4,6 +4,7 @@ import { aiPlansPanel } from './ai-plans.js';
 import { videoEditorPage } from './video-editor.js';
 import { webhooksPanel } from './webhooks-panel.js';
 import { loriumPanel } from './lorium-panel.js';
+import { hrdKpiPanel } from './hrd-kpi-panel.js';
 import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
 import { openReplyKnowledge } from './reply-knowledge.js';
@@ -4977,7 +4978,7 @@ async function pageDeveloper() {
   // plan belongs here too. Same component as Personal settings, so the two can
   // never drift; only one route is mounted at a time.
   const plansPanel = aiPlansPanel({ h, api, toast, errMsg, title: 'Your ChatGPT plan' });
-  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, h('div', {
+  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
     class: 'panel'
   }, h('h2', {}, t("ui.copy.0383")), h('p', {
     class: 'muted'

@@ -23,6 +23,7 @@ import { beginConnect, finishConnect } from './services/accounts.js';
 import { startWorker } from './worker.js';
 import { mockRouter } from './meta/mock.js';
 import { audit } from './services/audit.js';
+import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const app = express();
@@ -48,6 +49,14 @@ app.use(['/mcp', '/oauth', '/.well-known'], (req, res, next) => {
   res.set('Access-Control-Expose-Headers', 'Mcp-Session-Id, WWW-Authenticate');
   if (req.method === 'OPTIONS') return res.status(204).end();
   next();
+});
+// HRD (hrd.hrgroup.id) pulls fast-reply KPI points, HMAC-signed like its Time Tracking calls.
+app.get('/integrations/hrd/reply-kpi', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  verifyHrdSignature(req);
+  const out = replyKpi({ fromDate: req.query.fromDate, toDate: req.query.toDate });
+  notePull(out.fromDate, out.toDate);
+  res.json(out);
 });
 app.use(webhooks);
 app.use(oauth);
@@ -136,7 +145,7 @@ app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['htm
 app.use((e, req, res, _next) => {
   if (e?.type === 'entity.too.large') e = err(413, 'payload_too_large', "File or request body is too large.");
   if (e?.type === 'entity.parse.failed') e = err(400, 'validation_failed', "Invalid JSON.");
-  const isApi = req.path.startsWith('/v1') || req.path.startsWith('/auth') || req.path.startsWith('/oauth');
+  const isApi = req.path.startsWith('/v1') || req.path.startsWith('/auth') || req.path.startsWith('/oauth') || req.path.startsWith('/integrations');
   if (!(e instanceof ApiError)) { console.error(e); e = err(500, 'internal_error', "A server error occurred."); }
   if (isApi || req.accepts(['json', 'html']) === 'json') {
     return res.status(e.status).json({ error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } });

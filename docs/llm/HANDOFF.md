@@ -41,7 +41,7 @@ handoff is for.
   (the HRD Laravel app on `codex/hrd-browser-mvp` has no SSO or API and no
   business-unit field; which code runs hrd.hrgroup.id is unconfirmed —
   lrmagents calls `https://hrd.hrgroup.id` with an API token, so the deployed
-  HRD may be another codebase), Admin role, KPI export to HRD, Lorium AI
+  HRD may be another codebase), Admin role, KPI export to HRD (since built, see below), Lorium AI
   drafts (LRMagent at agent.hasseedev.com exposes `/v1/chat/completions` with
   a bearer token, agent `lorium`), Instagram Story features.
 - **Operator, contact, verify token, auto-subscribe (2026-12-17, owner):** the
@@ -221,6 +221,27 @@ occurrence, so it is real but rare, most likely publish-retry timing.
 anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
+
+- **Fast-reply KPI to HRD (2026-12-17).**
+  - HRD pulls points: `GET /integrations/hrd/reply-kpi?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD`
+    (WIB days, max 62), signed like HRD's Time Tracking calls:
+    `X-HRG-Timestamp` (unix s, +/-5 min) and `X-HRG-Signature` = hex
+    HMAC-SHA256 of `{ts}.{path?query}`. Returns `employees[]` with
+    `hris_user_id` (from `users.hrd_user_id`), `email`, `replies`,
+    `scored_replies`, `kpi_points`, `within_5_minutes`,
+    `median_response_seconds`, `score` (avg points x 10, 0-100), `rank`.
+  - Secret: Owner creates it in API & AI "Fast-reply KPI for HRD"
+    (`POST /v1/admin/hrd-kpi/secret`), shown once, kv `hrd-kpi:secret`
+    encrypted; env `HRD_KPI_SECRET` is a fallback. Last pull is recorded.
+  - HRD side is NOT in this repo. The code that serves hrd.hrgroup.id matches
+    ridho15/hrghrd (Laravel; lrmcorp/hrghrd main is only a README). A patch
+    adds `SocialReplyKpiClient`, config `services.lrmsmm_kpi`
+    (`LRMSMM_KPI_URL`, `LRMSMM_KPI_SECRET`), a `social` KPI part (weight 30,
+    beside attendance 50 / punctuality 20 / computer 30, renormalised when
+    missing) and a bonus of +1 per 20 points (max +10, score capped at 100).
+    It is kept in `docs/llm/hrd-reply-kpi.patch` until someone with access
+    applies it to the HRD repo and deploys HRD.
+  - Tested: e2e step "Fast-reply KPI points reach HRD through a signed pull".
 
 - **AI reply drafts from Lorium, with learning (2026-12-17).**
   - Staff press "Draft with AI" in Messages and Comments. LRMsmm calls LRMagent
