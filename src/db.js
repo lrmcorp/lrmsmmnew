@@ -354,6 +354,26 @@ CREATE TABLE IF NOT EXISTS video_music (
   created_at TEXT NOT NULL
 );`);
 
+// Staff branch (Daily Dose / Limitless / Padel) for reply signatures, and a
+// log of every reply sent from LRMsmm: who answered, for which account, and
+// how long after the customer wrote.
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'branch')) db.exec('ALTER TABLE users ADD COLUMN branch TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS reply_log (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,                 -- dm | comment
+  account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  user_name TEXT, user_branch TEXT,   -- as they were when the reply was sent
+  customer TEXT,                      -- @username of the person answered
+  source_id TEXT,                     -- conversation or comment id
+  inbound_at TEXT, replied_at TEXT NOT NULL,
+  response_seconds INTEGER,
+  text TEXT,
+  ai_draft INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS reply_log_time ON reply_log(replied_at);
+CREATE INDEX IF NOT EXISTS reply_log_account ON reply_log(account_id, replied_at);`);
+
 // The caption/on-image language a session chose, resolved once at creation.
 // Empty on runs created before this column existed; those fall back to the
 // account's Brand Kit default exactly as they did then.

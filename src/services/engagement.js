@@ -1,5 +1,7 @@
 // Comments inbox + insights (sync from platforms, reply/hide, metrics).
 import { one, all, run, id, now, kvGet, kvSet } from '../db.js';
+import { withSignature } from './signature.js';
+import { logReply } from './reply-log.js';
 import { err, parseJSON } from '../util.js';
 import { clients, tokenOf, markExpired, getAccount } from './accounts.js';
 import { assertAccount, scopeSql } from './scope.js';
@@ -117,8 +119,11 @@ function getComment(cid, user) {
   return c;
 }
 
-export async function replyToComment(cid, message, user) {
+export async function replyToComment(cid, message, user, { aiDraft = false } = {}) {
   if (!message || !String(message).trim()) throw err(400, 'validation_failed', "Reply text is required.");
+  // A person replying from LRMsmm signs it; an API/agent key has no person.
+  const member = user?.id ? one('SELECT id, name, email, branch FROM users WHERE id=?', user.id) : null;
+  if (member) message = withSignature(message, member);
   const c = getComment(cid, user);
   const acc = getAccount(c.account_id);
   if (acc.status !== 'active') throw err(422, 'account_expired', `Account @${acc.username} needs to be reconnected`);
@@ -133,6 +138,9 @@ export async function replyToComment(cid, message, user) {
   run(`INSERT OR IGNORE INTO comments(id,account_id,target_id,platform,platform_comment_id,platform_media_id,parent_platform_id,username,text,commented_at,from_self,reply_status)
        VALUES(?,?,?,?,?,?,?,?,?,?,1,'replied')`, id('c'), acc.id, c.target_id, c.platform, String(r.id), c.platform_media_id, c.platform_comment_id, acc.username, message, now());
   run("UPDATE comments SET reply_status='replied' WHERE id=?", c.id);
+  // Only the first reply to a comment ends the customer's wait.
+  const firstReply = !one("SELECT 1 FROM reply_log WHERE kind='comment' AND source_id=?", c.id);
+  logReply({ kind: 'comment', accountId: acc.id, user: member || user, customer: c.username, sourceId: c.id, inboundAt: firstReply ? c.commented_at : null, text: message, aiDraft });
   return { ok: true, reply_id: String(r.id), comment: publicComment(one('SELECT * FROM comments WHERE id=?', c.id)) };
 }
 

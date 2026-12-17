@@ -28,6 +28,22 @@ handoff is for.
   API & AI panel, reported by the owner ("codex logged in"); not observed by an
   agent. Still unverified: a real model answer, whether each generator stage's
   JSON schema is satisfied, and image generation.
+- **Reply signature, Reply Audit, fast-reply KPI (2026-12-17, owner):** every
+  DM and comment reply sent by a person gets `- R.L - Daily Dose` (initials of
+  first + last name, `users.branch`; `src/services/signature.js`), added by
+  the server and not doubled. `reply_log` records staff, branch (snapshots),
+  account, customer, inbound time, reply time and response seconds; only the
+  reply that ends a customer's wait gets a response time (DM: first inbound
+  after our previous reply; comment: first reply only). KPI points per scored
+  reply: <=5 min 10, <=15 min 7, <=1 h 4, <=4 h 2, <=24 h 1, later 0
+  (`KPI_TIERS`). Owner page `#/reply-audit` (`GET /v1/reply-log`). Branch is
+  set in Team & Access until Sign in with HRD exists. Not yet built: HRD SSO
+  (the HRD Laravel app on `codex/hrd-browser-mvp` has no SSO or API and no
+  business-unit field; which code runs hrd.hrgroup.id is unconfirmed —
+  lrmagents calls `https://hrd.hrgroup.id` with an API token, so the deployed
+  HRD may be another codebase), Admin role, KPI export to HRD, Lorium AI
+  drafts (LRMagent at agent.hasseedev.com exposes `/v1/chat/completions` with
+  a bearer token, agent `lorium`), Instagram Story features.
 - **Operator, contact, verify token, auto-subscribe (2026-12-17, owner):** the
   public pages default to operator **CV. SUKMEN SAMAYA PRATAMA** and contact
   **office@lrmcorporation.com** (`metaCallbacks.js`); `.env` may override
