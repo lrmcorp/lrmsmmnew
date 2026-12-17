@@ -145,7 +145,8 @@ export async function generateText({ provider, model, key, system, prompt, image
   return { text, usage: result.usage || result.usageMetadata || null };
 }
 
-export async function generateImage({ provider, model, key, prompt, references = [] }) {
+export async function generateImage({ provider, model, key, prompt, references = [], aspect = 'square' }) {
+  const tall = aspect === 'story';
   if(provider==='openai'&&typeof prompt==='string'&&prompt.length>32000)throw err(400,'image_prompt_too_long','The image prompt exceeds OpenAI’s 32,000-character limit. Shorten the image instructions before retrying.');
   let result, base64;
   if (provider === 'openai') {
@@ -156,15 +157,15 @@ export async function generateImage({ provider, model, key, prompt, references =
       // the parameter outright with invalid_input_fidelity_model, so omitting it
       // keeps brand-reference fidelity rather than giving it up.
       const fidelity = /^gpt-image-1/.test(String(model)) ? { input_fidelity: 'high' } : {};
-      for (const [k,v] of Object.entries({ model, prompt, n: '1', size: '1024x1024', output_format: 'png', ...fidelity })) form.append(k,v);
+      for (const [k,v] of Object.entries({ model, prompt, n: '1', size: tall ? '1024x1536' : '1024x1024', output_format: 'png', ...fidelity })) form.append(k,v);
       references.forEach((ref,i) => form.append('image[]',new Blob([ref.buffer],{type:ref.mime}),`reference-${i+1}.${ref.mime==='image/png'?'png':'jpg'}`));
       result = await jsonRequest('https://api.openai.com/v1/images/edits', { Authorization: `Bearer ${key}` }, form);
     } else {
-      result = await jsonRequest('https://api.openai.com/v1/images/generations', { Authorization: `Bearer ${key}` }, { model, prompt, n: 1, size: '1024x1024', output_format: 'png' });
+      result = await jsonRequest('https://api.openai.com/v1/images/generations', { Authorization: `Bearer ${key}` }, { model, prompt, n: 1, size: tall ? '1024x1536' : '1024x1024', output_format: 'png' });
     }
     base64 = result.data?.[0]?.b64_json;
   } else if (provider === 'gemini') {
-    result = await jsonRequest(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key }, { contents: [{ role: 'user', parts: [...references.map(ref=>({inlineData:{mimeType:ref.mime,data:ref.buffer.toString('base64')}})),{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } });
+    result = await jsonRequest(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key }, { contents: [{ role: 'user', parts: [...references.map(ref=>({inlineData:{mimeType:ref.mime,data:ref.buffer.toString('base64')}})),{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], ...(tall ? { imageConfig: { aspectRatio: '9:16' } } : {}) } });
     base64 = result.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.mimeType?.startsWith('image/'))?.inlineData?.data;
   } else if (provider === PLANS_PROVIDER) {
     // Codex's built-in image_gen tool, on the Owner's ChatGPT login. No key.

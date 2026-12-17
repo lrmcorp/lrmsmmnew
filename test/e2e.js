@@ -917,6 +917,61 @@ await step('Sign in with HRD: linked by email, starts as Admin with replies only
   assert.equal((await http('POST', '/v1/users', { body: { email: 'nopass@hrgroup.id', name: 'X', role: 'rep' } })).status, 400, 'other roles still need a password');
 });
 
+await step('Instagram Story: generator Story format and Story reposts', async () => {
+  let accs = (await http('GET', '/v1/accounts')).json.data;
+  if (accs.filter((a) => a.platform === 'instagram' && a.status !== 'expired').length < 2) { await followConnect('instagram', 'storysister'); accs = (await http('GET', '/v1/accounts')).json.data; }
+  const igs = accs.filter((a) => a.platform === 'instagram' && a.status !== 'expired');
+  const thr = accs.find((a) => a.platform === 'threads');
+  assert.ok(igs.length >= 2, 'two Instagram accounts');
+  // Generator: Story drafts are one 9:16 image, Instagram only.
+  const base = { request_id: 'st-' + Date.now(), brief: 'Promo kelas pagi', confirm_cost: true, format: 'story' };
+  assert.equal((await http('POST', '/v1/generator/runs', { body: { ...base, account_ids: [igs[0].id], slide_count: 2 } })).status, 400);
+  if (thr) assert.equal((await http('POST', '/v1/generator/runs', { body: { ...base, request_id: base.request_id + 'b', account_ids: [thr.id], slide_count: 1 } })).status, 400);
+  const { approveContent } = await import('../src/services/generator.js');
+  const { saveBuffer } = await import('../src/services/media.js');
+  const owner = one("SELECT * FROM users WHERE role='owner' ORDER BY created_at LIMIT 1");
+  const tall = await saveBuffer(owner.id, await sharp({ create: { width: 1080, height: 1920, channels: 3, background: '#468' } }).png().toBuffer(), { inLibrary: false });
+  const rid = 'gen_storytest';
+  run("INSERT INTO generator_runs(id,user_id,request_id,request_hash,brief,targets,slide_count,agents,status,caption,media_ids,image_format,created_at,updated_at) VALUES(?,?,?,?,?,?,1,'{}','review','Caption kept for reference',?,'story',?,?)",
+    rid, owner.id, 'st-row', 'x', 'b', JSON.stringify([{ account_id: igs[0].id }]), JSON.stringify([tall.id]), new Date().toISOString(), new Date().toISOString());
+  const post = approveContent(owner, rid, { scheduled_at: new Date(Date.now() + 3600e3).toISOString() });
+  const t = one('SELECT options, content FROM post_targets WHERE post_id=?', post.id);
+  assert.equal(JSON.parse(t.options).format, 'story', 'approved Story draft is scheduled as a Story');
+  assert.equal(post.content, '', 'Stories carry no caption');
+  // A customer mentions the account in their Story.
+  const target = igs[0];
+  await fetch(`${B}/__mock/ig/simulate/dm`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ owner: target.username, owner_id: target.platform_user_id, from: 'story_fan', story_mention: true, webhook: false }) });
+  const { syncAllMessages } = await import('../src/services/messages.js');
+  await syncAllMessages();
+  const mentions = (await http('GET', '/v1/stories/mentions')).json.data;
+  const mine = mentions.find((m) => m.customer === 'story_fan');
+  assert.ok(mine, 'the Story mention is listed');
+  const bad = await http('POST', '/v1/stories/repost', { body: { request_id: 'r1', source: { type: 'url', url: 'https://example.com/x.jpg' }, account_ids: [target.id] } });
+  assert.equal(bad.status, 400, 'arbitrary URLs cannot be reposted');
+  const rep = await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: mine.source, account_ids: [target.id] } });
+  assert.equal(rep.status, 201, JSON.stringify(rep.json));
+  assert.equal(JSON.parse(one('SELECT options FROM post_targets WHERE post_id=?', rep.json.post_id).options).format, 'story');
+  assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: mine.source, account_ids: [target.id] } })).json.replayed, true, 'idempotent');
+  await tick();
+  assert.equal(one('SELECT status FROM post_targets WHERE post_id=?', rep.json.post_id).status, 'published');
+  // Share our own live Story to the sister account.
+  const live = (await http('GET', `/v1/stories/live?account_id=${igs[0].id}`)).json.data;
+  assert.equal(live.length, 1);
+  const own = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3', source: live[0].source, account_ids: [igs[1].id] } });
+  assert.equal(own.status, 201);
+  // Admins may repost for their accounts.
+  const dewi = one("SELECT id FROM users WHERE email='dewi@hrgroup.id'");
+  if (dewi) {
+    await http('PUT', `/v1/users/${dewi.id}/accounts`, { body: { account_ids: [target.id] } });
+    await asCookie('', async () => {
+      await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
+      assert.equal((await http('GET', '/v1/stories/mentions')).status, 200);
+      assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r4', source: mine.source, account_ids: [target.id] } })).status, 201);
+      assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r5', source: mine.source, account_ids: [igs.find((a) => a.id !== target.id).id] } })).status, 404, 'only assigned accounts');
+    });
+  }
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;

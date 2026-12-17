@@ -9,6 +9,7 @@ import * as posts from '../services/posts.js';
 import * as media from '../services/media.js';
 import * as videoEditor from '../services/video-editor/jobs.js';
 import { listReplies } from '../services/reply-log.js';
+import * as stories from '../services/stories.js';
 import { signatureFor } from '../services/signature.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
@@ -552,6 +553,10 @@ api.get('/admin/failed-posts', requireOwner, (req, res) => res.json({
 // comments, and subscribe the existing ones after the Meta app is configured.
 // Reply audit trail: who answered which customer, for which account, and how
 // long after the customer wrote.
+// Instagram Story reposts (Owners, Representatives and Admins, for their accounts).
+api.get('/stories/mentions', sessionOnly, (req, res) => res.json({ data: stories.listMentions(U(req), { account_id: req.query.account_id }) }));
+api.get('/stories/live', sessionOnly, async (req, res) => res.json({ data: await stories.listOwnStories(U(req), String(req.query.account_id || '')) }));
+api.post('/stories/repost', sessionOnly, W, async (req, res) => res.status(201).json(await stories.repostStory(U(req), req.body || {})));
 api.get('/reply-log', sessionOnly, requireOwner, (req, res) => res.json(listReplies(U(req), req.query || {})));
 api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats, verify_token: verifyTokenInfo() }));
 api.put('/admin/webhooks/verify-token', W, requireOwner, (req, res) => {

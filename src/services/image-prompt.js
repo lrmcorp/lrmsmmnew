@@ -69,12 +69,13 @@ export function stripBrandFromQuotes(prompt,words=[]){
   return cleaned.length>=2?`"${cleaned}"`:'';
  }).replace(/[ \t]{2,}/g,' ').trim();
 }
-export function buildImagePrompt({instructions,direction,artDirection,accounts=[],layout,title,brief,episode,slideIndex,slideCount,slidePrompt,designReason='',revision='',language='id'}){
+export function buildImagePrompt({story=false,instructions,direction,artDirection,accounts=[],layout,title,brief,episode,slideIndex,slideCount,slidePrompt,designReason='',revision='',language='id'}){
  const identities=accounts.map(c=>({account:c.account,identity:c.identity||{},foundation:String(c.foundation||'').slice(0,1000)}));
  const banned=brandWords(accounts);
  const prompt=[instructions,VISUAL_DESIGN_POLICY,clipMiddle(direction,DIRECTION_CONTEXT),formatArtDirection(artDirection),'ACCOUNT IDENTITY: '+JSON.stringify(identities),
   'Use the approved visual concept below. It already incorporates this account’s story, history and product selection. Do not invent a later episode, change the selected products or introduce another brand.',
   'Campaign: '+title,'Brief: '+clip(brief,BRIEF_CONTEXT),episode?'Story episode: '+clip(episode,EPISODE_CONTEXT):'',
+  story?'FORMAT: vertical 9:16 Instagram Story (1080x1920). Compose for a tall frame. Keep every word and the main subject inside the central safe area: nothing important in the top 14% or the bottom 18%, where Instagram draws the profile bar and reply field. The image may be cropped slightly at the left and right edges.':'',
   `Slide ${slideIndex+1}/${slideCount}: ${slidePrompt}`,
   designReason?'DESIGN DECISION: '+designReason:'',
   revision?'The last attached image is the current slide. Preserve its composition except for the requested changes. Any logo visible there was placed by the server: use its position for layout only, do not copy or redraw it; the server will add the original again. Human revision for this slide: '+revision:'',

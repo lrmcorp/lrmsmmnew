@@ -191,11 +191,23 @@ export async function listConversations(igUserId, token, { limit = 25, maxPages 
 
 const messageOf = (m) => ({
   id: m.id, created_time: m.created_time, from_id: String(m.from?.id || ''), from_username: m.from?.username,
-  text: m.message || '', attachments: m.attachments?.data?.map((a) => ({ type: a.mime_type || a.type || 'file', url: a.image_data?.url || a.video_data?.url || a.file_url || null })) || [],
+  text: m.message || '', attachments: [
+    ...(m.attachments?.data?.map((a) => ({ type: a.mime_type || a.type || 'file', url: a.image_data?.url || a.video_data?.url || a.file_url || null })) || []),
+    // A customer's Story that mentions the account, or a reply to one of ours.
+    ...(m.story?.mention?.link ? [{ type: 'story_mention', url: m.story.mention.link, story_id: m.story.mention.id ? String(m.story.mention.id) : null }] : []),
+    ...(m.story?.reply_to?.link ? [{ type: 'story_reply', url: m.story.reply_to.link }] : []),
+  ],
 });
 
+/** The account's own Stories that are live now (the last 24 hours). */
+export async function listStories(igUserId, token) {
+  const r = await gget(G(`/${igUserId}/stories`), { fields: 'id,media_type,media_url,thumbnail_url,timestamp,permalink', access_token: token });
+  if (!Array.isArray(r.data)) throw new PlatformError('invalid_response', 'Instagram did not return a valid Story list.');
+  return r.data.map((s) => ({ id: String(s.id), media_type: s.media_type, media_url: s.media_url || null, thumbnail_url: s.thumbnail_url || null, timestamp: s.timestamp, permalink: s.permalink || null }));
+}
+
 export async function conversationMessages(conversationId, token, { limit = 25, maxPages = 1 } = {}) {
-  const fields = 'id,created_time,from,to,message,attachments';
+  const fields = 'id,created_time,from,to,message,attachments,story';
   const r = await gget(G(`/${conversationId}`), { fields: `messages.limit(${limit}){${fields}}`, access_token: token });
   if (!Array.isArray(r.messages?.data)) throw new PlatformError('invalid_response', "Instagram did not return a valid message list.");
   const out = r.messages.data.map(messageOf);

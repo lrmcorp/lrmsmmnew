@@ -666,3 +666,18 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .ra-table .bad, .ra-stat .bad { color: #991b1b; font-weight: 600; }
 .ra-card .chip { align-self: flex-start; }
 .ra-points { font-size: .875rem; } .ra-points strong { font-size: 1.5rem; }
+
+/* Story reposts */
+.st-page{display:grid;gap:20px}
+.st-page section{display:grid;gap:8px}
+.st-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.st-filters select{min-width:0;max-width:100%}
+.st-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.st-card{margin:0;padding:8px;display:grid;gap:8px}
+.st-card img,.st-missing{width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;background:var(--surface-2,#eef0ee)}
+.st-missing{display:grid;place-items:center;font-size:12px;color:var(--muted,#667)}
+.st-card figcaption{display:grid;gap:4px;min-width:0}
+.st-card figcaption b,.st-card figcaption span{overflow-wrap:anywhere}
+.st-pick{display:grid;gap:6px;margin:10px 0;max-height:50vh;overflow:auto}
+.st-pick-row{display:flex;gap:8px;align-items:center;min-height:36px}
+@media (max-width:420px){.st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

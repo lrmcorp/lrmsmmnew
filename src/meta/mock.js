@@ -13,7 +13,7 @@ const pageUrl = (plat, req, path, params) =>
   `${config.publicUrl}/__mock/${plat}/graph/${req.params.v}${path}?` +
   new URLSearchParams({ ...params, access_token: String(req.query.access_token || '') }).toString();
 const mockMessage = (conv, m) => ({
-  id: m.id, created_time: m.at, message: m.text,
+  id: m.id, created_time: m.at, message: m.text, ...(m.story ? { story: { mention: { link: m.story, id: `st_${m.id}` } } } : {}),
   from: m.dir === 'in' ? { id: conv.peer.id, username: conv.peer.username } : { id: conv.ownerId, username: conv.owner },
   to: { data: [m.dir === 'in' ? { id: conv.ownerId } : { id: conv.peer.id }] },
 });
@@ -273,12 +273,22 @@ export function mockRouter() {
     state.comments.set(cmid, { id: cmid, media, plat: 'ig', username: from, text, ts: new Date().toISOString(), hidden: false, replies: [] });
     res.json({ ok: true, id: cmid });
   });
+  // A tall test image standing in for Instagram's Story CDN.
+  r.get('/ig/cdn/story/:name', async (req, res) => {
+    const sharp = (await import('sharp')).default;
+    const buf = await sharp({ create: { width: 1080, height: 1920, channels: 3, background: '#7c9a6d' } }).jpeg().toBuffer();
+    res.type('image/jpeg').send(buf);
+  });
+  r.get('/ig/graph/:v/:uid/stories', (req, res) => {
+    if (!String(req.query.access_token || '')) return metaError(res, 190, 'Invalid OAuth access token');
+    res.json({ data: [{ id: `story_own_${req.params.uid}`, media_type: 'IMAGE', media_url: `${config.publicUrl}/__mock/ig/cdn/story/own-${req.params.uid}.jpg`, timestamp: new Date().toISOString() }] });
+  });
   r.post('/ig/simulate/dm', async (req, res) => {
-    const { owner, owner_id, from, text, webhook = true } = req.body;
+    const { owner, owner_id, from, text, webhook = true, story_mention } = req.body;
     let conv = [...state.convs.values()].find((c) => c.owner === owner && c.peer.username === from);
     if (!conv) { conv = { owner, ownerId: owner_id, peer: { id: `ps_${from}`, username: from }, messages: [] }; state.convs.set(`conv_${rid()}`, conv); }
     const mid = `mid_${rid()}`;
-    conv.messages.push({ id: mid, dir: 'in', text, at: new Date().toISOString() });
+    conv.messages.push({ id: mid, dir: 'in', text: text || '', at: new Date().toISOString(), ...(story_mention ? { story: `${config.publicUrl}/__mock/ig/cdn/story/mention-${mid}.jpg` } : {}) });
     // webhook:false is what an app without Live mode sees: Meta delivers nothing.
     if (webhook === false || webhook === 'false') return res.json({ ok: true, webhook_status: null, mid });
     const body = JSON.stringify({ object: 'instagram', entry: [{ id: owner_id, time: Date.now(), messaging: [{ sender: { id: conv.peer.id }, recipient: { id: owner_id }, timestamp: Date.now(), message: { mid, text } }] }] });

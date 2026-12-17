@@ -82,7 +82,9 @@ export function queue(user,body,agents) {
  if(typeof body.start_date!=='string'||typeof body.end_date!=='string'||!Array.isArray(body.times)||!body.times.length||body.times.length>12||body.times.some(t=>typeof t!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))throw err(400,'validation_failed',"Session dates and times must be valid.");
  if(body.memory_session_id!==undefined&&body.memory_session_id!==null&&(typeof body.memory_session_id!=='string'||!body.memory_session_id))throw err(400,'validation_failed',"Select a valid story memory session.");
  if(body.caption_language!==undefined&&body.caption_language!==''&&!normalizeLanguage(body.caption_language))throw err(400,'validation_failed',"Caption language must be id, en or mixed.");
- const basePayload={account_id:body.account_id,direction:body.direction||'',content_count:body.content_count,slide_count:body.slide_count,start_date:body.start_date,end_date:body.end_date,times:body.times,produce_media:body.produce_media===true,agents};
+ if(body.format!==undefined&&!['feed','story'].includes(body.format))throw err(400,'validation_failed','format must be feed or story.');
+ if(body.format==='story'&&(body.slide_count!==1||one('SELECT platform FROM accounts WHERE id=?',body.account_id)?.platform!=='instagram'))throw err(400,'validation_failed','Instagram Stories need one slide per post and an Instagram account.');
+ const basePayload={account_id:body.account_id,direction:body.direction||'',content_count:body.content_count,slide_count:body.slide_count,...(body.format==='story'?{format:'story'}:{}),start_date:body.start_date,end_date:body.end_date,times:body.times,produce_media:body.produce_media===true,agents};
  const existing=one('SELECT id,request_hash,payload FROM story_jobs WHERE user_id=? AND request_id=?',user.id,body.request_id);
  if(existing){
   const stored=parseJSON(existing.payload,{}),replay=stored.memory_session_id?{memory_session_id:body.memory_session_id||stored.memory_session_id,...basePayload}:basePayload;
@@ -218,7 +220,7 @@ export async function processJob(user,jid,{generateText,keyOf,slotsFor,normalize
    run('INSERT INTO generator_plans(id,user_id,request_id,request_hash,brief,start_date,end_date,content_count,recommendation,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',plan.id,user.id,'story-'+jid,initial.request_hash,(p.memory_session_title+'\n'+p.seed).slice(0,7000),body.start_date,body.end_date,body.content_count,JSON.stringify(latest.recommendation),now());
    const runs=review.episodes.map((e,i)=>{
     const rid=id('gen');
-    run("INSERT INTO generator_runs(id,user_id,request_id,request_hash,brief,targets,slide_count,agents,scheduled_at,status,created_at,updated_at,plan_id,title,draft_touched_at,caption_language) VALUES(?,?,?,?,?,?,?,?,?,'planned',?,?,?,?,?,?)",rid,user.id,'story-'+jid+'-'+i,initial.request_hash,e.brief,JSON.stringify([{account_id:body.account_id}]),e.content_type==='image'?1:body.slide_count,JSON.stringify(body.agents),available[i],now(),now(),plan.id,e.title,now(),body.caption_language||'');return {id:rid};
+    run("INSERT INTO generator_runs(id,user_id,request_id,request_hash,brief,targets,slide_count,agents,scheduled_at,status,created_at,updated_at,plan_id,title,draft_touched_at,caption_language) VALUES(?,?,?,?,?,?,?,?,?,'planned',?,?,?,?,?,?)",rid,user.id,'story-'+jid+'-'+i,initial.request_hash,e.brief,JSON.stringify([{account_id:body.account_id}]),e.content_type==='image'?1:body.slide_count,JSON.stringify(body.agents),available[i],now(),now(),plan.id,e.title,now(),body.caption_language||'');if(body.format==='story')run("UPDATE generator_runs SET image_format='story' WHERE id=?",rid);return {id:rid};
    });
    review.episodes.forEach((e,i)=>{
     const selected=[...assets.filter(a=>a.category==='logo').slice(0,1),...assets.filter(a=>a.category==='visual').slice(0,4-Math.min(1,assets.filter(a=>a.category==='logo').length)-e.product_ids.length),...e.product_ids.map(aid=>assets.find(a=>a.id===aid))];
