@@ -110,11 +110,11 @@ export async function generatorWorkspace(ctx, workspace) {
     format = h('select', {
       'aria-label': 'Content format',
       onchange: () => {
-        slides.disabled = format.value === 'single';
+        slides.disabled = format.value !== 'carousel';
         if (slides.disabled) slides.value = 1;else if (Number(slides.value) < 2) slides.value = 3;
         update();
       }
-    }, [['single', 'Single photo'], ['carousel', 'Carousel']].map(([value, text]) => h('option', {
+    }, [['single', 'Single photo'], ['carousel', 'Carousel'], ['ig_story', 'Instagram Story (9:16)']].map(([value, text]) => h('option', {
       value
     }, text))),
     slides = h('input', {
@@ -186,7 +186,7 @@ export async function generatorWorkspace(ctx, workspace) {
       mode = q.get('story_account') ? 'story' : saved.mode || mode;
     }
   } catch {}
-  slides.disabled = format.value === 'single';
+  slides.disabled = format.value !== 'carousel';
   if (slides.disabled) slides.value = 1;
   brief.value = mode === 'story' ? '' : q.get('brief') || brief.value || '';
   const companySelect = h('select', {
@@ -300,6 +300,10 @@ export async function generatorWorkspace(ctx, workspace) {
       text: 'Choose 1–30 posts per account.',
       fix: () => count.focus()
     });
+    if (format.value === 'ig_story' && selected().some(a => a.platform !== 'instagram')) items.push({
+      text: 'Instagram Stories publish to Instagram accounts only. Remove the Threads accounts.',
+      fix: () => formatSegments.scrollIntoView({ block: 'center' })
+    });
     if (Number(slides.value) < 1 || Number(slides.value) > 10) items.push({
       text: 'Choose 1–10 slides.',
       fix: () => slides.focus()
@@ -359,7 +363,7 @@ export async function generatorWorkspace(ctx, workspace) {
       class: 'small'
     }, 'Format'), h('div', {
       class: 'rd-tabs'
-    }, [['single', 'Single'], ['carousel', 'Carousel']].map(([v, label]) => B(label, () => {
+    }, [['single', 'Single'], ['carousel', 'Carousel'], ['ig_story', 'Story 9:16']].map(([v, label]) => B(label, () => {
       format.value = v;
       format.dispatchEvent(new Event('change'));
       drawFormats();
@@ -567,7 +571,7 @@ export async function generatorWorkspace(ctx, workspace) {
       class: 'small muted'
     }, mode === 'story' ? a ? `@${a.username} · episode ${episode}–${episode + n - 1}` : 'Choose a story account' : `${selection.length} accounts × ${n} posts`), h('div', {
       class: 'gf-summary-rows'
-    }, summaryRow('Format', mode === 'story' ? 'Sesuai alur cerita' : format.value === 'single' ? 'Single' : `Carousel · ${slides.value} slide`, h('span', {
+    }, summaryRow('Format', format.value === 'ig_story' ? 'Instagram Story · 9:16' : mode === 'story' ? 'Follows the story arc' : format.value === 'single' ? 'Single' : `Carousel · ${slides.value} slide`, h('span', {
       class: 'muted'
     }, `${img} images`)), summaryRow('Period', `${shortDate(start.value)} – ${shortDate(end.value)}`, h('span', {
       class: 'muted'
@@ -985,6 +989,7 @@ export async function generatorWorkspace(ctx, workspace) {
               caption_language: languageFor(a),
               content_count: n,
               slide_count: Number(slides.value),
+              ...(format.value === 'ig_story' ? { format: 'story' } : {}),
               start_date: start.value,
               end_date: end.value,
               times: ts,
@@ -1013,6 +1018,7 @@ export async function generatorWorkspace(ctx, workspace) {
               caption_language: languageFor(a),
               content_count: n,
               slide_count: Number(slides.value),
+              ...(format.value === 'ig_story' ? { format: 'story' } : {}),
               start_date: start.value,
               end_date: end.value,
               times: ts,

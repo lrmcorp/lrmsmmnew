@@ -4,6 +4,7 @@ import { aiPlansPanel } from './ai-plans.js';
 import { videoEditorPage } from './video-editor.js';
 import { webhooksPanel } from './webhooks-panel.js';
 import { replyAuditPage } from './reply-audit.js';
+import { storiesPage } from './stories-page.js';
 import { contentWorkspace } from './content-workspace.js';
 import { generatorWorkspace } from './generator-workspace.js';
 import { t } from './strings.en.js';
@@ -422,8 +423,8 @@ function badgeEl(key) {
 
 // Navigation grouped like the HRD sidebar
 function navGroups() {
-  if (isChatAdmin()) return [[t('nav.group.engagement'), [['/messages', 'chat', t('nav.messages'), 'messages'], ['/inbox', 'inbox', t('nav.comments'), 'comments']]]];
-  return [[t('nav.group.content'), [['/', 'home', t('nav.home')], ['/generator', 'bolt', t('nav.generator')], ['/video-editor', 'film', t('nav.videoEditor')], ['/generator/drafts', 'pen', t('nav.drafts'), 'drafts'], ['/compose', 'pen', t('nav.compose')], ['/calendar', 'cal', t('nav.calendar')]]], [t('nav.group.engagement'), [['/messages', 'chat', t('nav.messages'), 'messages'], ['/inbox', 'inbox', t('nav.comments'), 'comments'], ['/insights', 'chart', t('nav.insights')], ...(isOwner() ? [['/reply-audit', 'clock', t('nav.replyAudit')]] : [])]], ...(isOwner() ? [[t('nav.group.workspace'), [['/accounts', 'users', t('nav.accounts')], ['/media', 'img', t('nav.media')], ['/team', 'team', t('nav.team')], ['/developer', 'key', t('nav.developer')], ['/admin', 'shield', t('nav.audit')]]]] : []), [t('ui.copy.0023'), [['/settings', 'key', t('nav.settings')]]]];
+  if (isChatAdmin()) return [[t('nav.group.engagement'), [['/messages', 'chat', t('nav.messages'), 'messages'], ['/inbox', 'inbox', t('nav.comments'), 'comments'], ['/stories', 'img', 'Story reposts']]]];
+  return [[t('nav.group.content'), [['/', 'home', t('nav.home')], ['/generator', 'bolt', t('nav.generator')], ['/video-editor', 'film', t('nav.videoEditor')], ['/generator/drafts', 'pen', t('nav.drafts'), 'drafts'], ['/compose', 'pen', t('nav.compose')], ['/calendar', 'cal', t('nav.calendar')]]], [t('nav.group.engagement'), [['/messages', 'chat', t('nav.messages'), 'messages'], ['/inbox', 'inbox', t('nav.comments'), 'comments'], ['/stories', 'img', 'Story reposts'], ['/insights', 'chart', t('nav.insights')], ...(isOwner() ? [['/reply-audit', 'clock', t('nav.replyAudit')]] : [])]], ...(isOwner() ? [[t('nav.group.workspace'), [['/accounts', 'users', t('nav.accounts')], ['/media', 'img', t('nav.media')], ['/team', 'team', t('nav.team')], ['/developer', 'key', t('nav.developer')], ['/admin', 'shield', t('nav.audit')]]]] : []), [t('ui.copy.0023'), [['/settings', 'key', t('nav.settings')]]]];
 }
 const PAGE_LABEL = () => Object.fromEntries(navGroups().flatMap(([g, items]) => items.map(([p,, l]) => [p, {
   label: l,
@@ -2529,6 +2530,10 @@ async function pageContentDrafts() {
 }
 
 // Reply Audit (Owner): who replied to which customer and how fast.
+async function pageStories() {
+  const accounts = await loadAccounts();
+  return shell('/stories', h('div', {}, pagehead('Story reposts', 'Repost customer Stories that mention your accounts, or share a live Story to your other accounts.'), storiesPage({ h, api, errMsg, accounts, modal, toast })));
+}
 async function pageReplyAudit() {
   if (!isOwner()) return shell('/reply-audit', h('div', {}, h('p', {}, 'This page is available to Owners.')));
   const accounts = (await loadAccounts()).filter(a => a.platform === 'instagram');
@@ -4098,7 +4103,10 @@ async function pageMessages(convId) {
     for (const m of c.messages) {
       box.append(h('div', {
         class: `bubble ${m.direction}`
-      }, m.text || (m.attachments?.length ? '[lampiran]' : '')), h('div', {
+      }, m.text || (m.attachments?.some(a => a.type === 'story_mention') ? '' : m.attachments?.length ? '[attachment]' : ''), m.attachments?.some(a => a.type === 'story_mention') ? h('a', {
+        class: 'dm-story',
+        href: '#/stories'
+      }, icon('img'), ' Mentioned you in their Story · Repost') : null), h('div', {
         class: `bubble-meta ${m.direction}`
       }, fmtDT(m.sent_at), m.sent_by ? ` · ${m.sent_by}` : ''));
     }
@@ -5518,7 +5526,7 @@ async function route() {
         return;
       }
       view = await redesigned('generator');
-    } else if (path === '/settings') view = await pageSettings();else if (path === '/video-editor') view = await pageVideoEditor();else if (path === '/reply-audit') view = await pageReplyAudit();else if (path === '/generator/drafts') view = await redesigned('drafts');else if (m = path.match(/^\/generator\/drafts\/([^/]+)$/)) view = await redesigned('session', decodeURIComponent(m[1]));else if (m = path.match(/^\/compose\/(.+)$/)) view = await pageCompose(m[1]);else if (m = path.match(/^\/posts\/(.+)$/)) view = await pagePost(m[1]);else if (path === '/calendar') view = await redesigned('calendar');else if (path === '/inbox') view = await pageInbox();else if (path === '/messages') view = await pageMessages();else if (m = path.match(/^\/messages\/(.+)$/)) view = await pageMessages(m[1]);else if (path === '/insights') view = await redesigned('insights');else if (path === '/admin') view = await redesigned('audit');else if (path === '/accounts') view = await redesigned('accounts');else if (m = path.match(/^\/accounts\/([^/]+)$/)) view = await redesigned('brand', decodeURIComponent(m[1]));else if (path === '/media') view = await redesigned('media');else if (path === '/developer') view = await pageDeveloper();else if (path === '/team') view = await redesigned('team');else view = shell('', h('div', {
+    } else if (path === '/settings') view = await pageSettings();else if (path === '/video-editor') view = await pageVideoEditor();else if (path === '/reply-audit') view = await pageReplyAudit();else if (path === '/stories') view = await pageStories();else if (path === '/generator/drafts') view = await redesigned('drafts');else if (m = path.match(/^\/generator\/drafts\/([^/]+)$/)) view = await redesigned('session', decodeURIComponent(m[1]));else if (m = path.match(/^\/compose\/(.+)$/)) view = await pageCompose(m[1]);else if (m = path.match(/^\/posts\/(.+)$/)) view = await pagePost(m[1]);else if (path === '/calendar') view = await redesigned('calendar');else if (path === '/inbox') view = await pageInbox();else if (path === '/messages') view = await pageMessages();else if (m = path.match(/^\/messages\/(.+)$/)) view = await pageMessages(m[1]);else if (path === '/insights') view = await redesigned('insights');else if (path === '/admin') view = await redesigned('audit');else if (path === '/accounts') view = await redesigned('accounts');else if (m = path.match(/^\/accounts\/([^/]+)$/)) view = await redesigned('brand', decodeURIComponent(m[1]));else if (path === '/media') view = await redesigned('media');else if (path === '/developer') view = await pageDeveloper();else if (path === '/team') view = await redesigned('team');else view = shell('', h('div', {
       class: 'panel empty'
     }, h('h2', {}, t("notfound.title")), h('a', {
       class: 'btn',

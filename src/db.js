@@ -315,7 +315,8 @@ for(const [column,definition] of [['story_job_id','TEXT'],['story_episode','INTE
 // 1 when a draft was created with an agent team that differs from the Owner's
 // saved Settings (a deliberate per-draft choice). 0 drafts follow Settings for
 // every stage that has not run yet; existing drafts were copies of Settings.
-for(const [column,definition] of [['agents_pinned',"INTEGER NOT NULL DEFAULT 0"]]){
+// image_format: 'feed' (square) or 'story' (vertical 9:16, published as an Instagram Story).
+for(const [column,definition] of [['agents_pinned',"INTEGER NOT NULL DEFAULT 0"],['image_format',"TEXT NOT NULL DEFAULT 'feed'"]]){
  if(!db.prepare('PRAGMA table_info(generator_runs)').all().some(c=>c.name===column))db.exec(`ALTER TABLE generator_runs ADD COLUMN ${column} ${definition}`);
 }
 

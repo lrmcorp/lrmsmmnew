@@ -222,6 +222,26 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Instagram Story in the generator, and Story reposts (2026-12-17).**
+  - The generator format select has "Instagram Story (9:16)". This sets
+    `generator_runs.image_format='story'` for single drafts, plans and story
+    sessions. A Story draft has one slide and targets Instagram accounts only.
+  - OpenAI is asked for 1024x1536 and Gemini for `aspectRatio: 9:16`. The image
+    prompt adds a vertical safe-area instruction, and the result is cropped to
+    1080x1920 before the logo is composited.
+  - Approving a Story draft creates a post with `options.format='story'` and no
+    caption.
+  - Reposts live in `src/services/stories.js` and on the `/stories` page:
+    - Customer Story mentions come from the DM `story` field, stored as
+      `story_mention` attachments. They are offered for 24 hours.
+    - An account's own live Stories come from `GET /{ig-user-id}/stories`.
+    - `POST /v1/stories/repost` looks the file up on the server; it never
+      accepts a client URL. It downloads the file and publishes it now as a
+      Story to the chosen accounts, and is idempotent per `request_id`.
+  - Tested with the Graph mock. Real Story mentions and the Stories edge have
+    not been seen live; Instagram's CDN links may expire before download, which
+    returns `story_download_failed`.
+
 - **Sign in with HRD and the Admin role (2026-12-17).** `/auth/login` tries the
   local password, then the HRD Sanctum API (`HRD_API_BASE`, default
   `https://hrd.hrgroup.id/api/v1`; empty disables it). Production was probed:
