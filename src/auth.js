@@ -6,17 +6,17 @@ const SESSION_COOKIE = 'lrmsmm_sid';
 const SESSION_DAYS = 30;
 
 // ---------- users ----------
-export function createUser({ email, password, name, role = 'rep' }) {
+export function createUser({ email, password, name, role = 'rep', hrdOnly = false }) {
   email = String(email || '').trim().toLowerCase();
   if (!/^\S+@\S+\.\S+$/.test(email)) throw err(400, 'validation_failed', "Invalid email address.");
-  if (!password || password.length < 8) throw err(400, 'validation_failed', "Password must contain at least 8 characters.");
+  if (!hrdOnly && (!password || password.length < 8)) throw err(400, 'validation_failed', "Password must contain at least 8 characters.");
   if (one('SELECT 1 FROM users WHERE email=?', email)) throw err(409, 'email_taken', "Email address is already registered.");
   const uid = id('u');
-  run('INSERT INTO users(id,email,name,password_hash,role) VALUES(?,?,?,?,?)', uid, email, name || null, hashPassword(password), role);
+  run('INSERT INTO users(id,email,name,password_hash,role) VALUES(?,?,?,?,?)', uid, email, name || null, hrdOnly ? '!hrd' : hashPassword(password), role); // '!hrd': signs in with HRD only
   return publicUser(one('SELECT * FROM users WHERE id=?', uid));
 }
 export const userCount = () => one('SELECT COUNT(*) n FROM users').n;
-export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, branch: u.branch || null, created_at: u.created_at });
+export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, branch: u.branch || null, hrd_linked: !!u.hrd_user_id, created_at: u.created_at });
 
 export function checkLogin(email, password) {
   const u = one('SELECT * FROM users WHERE email=?', String(email || '').trim().toLowerCase());

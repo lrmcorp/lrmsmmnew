@@ -222,6 +222,24 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Sign in with HRD and the Admin role (2026-12-17).** `/auth/login` tries the
+  local password, then the HRD Sanctum API (`HRD_API_BASE`, default
+  `https://hrd.hrgroup.id/api/v1`; empty disables it). Production was probed:
+  `POST /api/v1/auth/login` returns 422 for an empty body and `GET /auth/me`
+  returns 401 without a token, matching the ridho15/hrghrd `AuthApiController`.
+  LRMsmm calls login, reads `/auth/me`, then revokes the token with
+  `/auth/logout`; neither the password nor the token is stored. Users link by
+  `users.hrd_user_id`, else by email. A new HRD person becomes `chat_admin`
+  ("Admin") with no accounts; candidates and inactive staff are refused. The unit
+  (Daily Dose / Limitless / Padel) is read from the HRD branch, unit or entity
+  name into `users.branch`. Existing LRMsmm roles are never changed by HRD.
+  `chat_admin` is an allowlist in `src/routes/api.js` (`CHAT_ADMIN_ALLOW`):
+  conversations, comments, `/stories/*` (Story repost, not built yet) and the
+  reads the shell needs; dashboard only, no MCP or API keys. The role key is not
+  `admin` because `src/db.js` still migrates legacy `admin` rows to `owner` on
+  every boot. Tested with the in-process HRD mock (`src/services/hrd-mock.js`);
+  a real HRD sign-in has not been tried.
+
 
 | Release | Changes | Evidence |
 |---|---|---|

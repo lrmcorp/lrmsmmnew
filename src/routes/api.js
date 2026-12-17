@@ -15,7 +15,7 @@ import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
 import { RULES } from '../services/rules.js';
 import { runPublisherTick } from '../services/publisher.js';
-import { assertAccount, assertPostView, assertPostEdit, scopeSql, scopeOf, setAssignments, assignedAccounts, assignedCompanies, setCompanyAssignments, ROLES, isOwner } from '../services/scope.js';
+import { assertAccount, assertPostView, assertPostEdit, scopeSql, scopeOf, setAssignments, assignedAccounts, assignedCompanies, setCompanyAssignments, ROLES, isOwner, isChatAdmin } from '../services/scope.js';
 import { listCompanies, saveCompany, moveAccount, deleteCompany } from '../services/companies.js';
 import { audit, listAudit } from '../services/audit.js';
 import { bus } from '../services/events.js';
@@ -91,6 +91,21 @@ api.use((req, _res, next) => {
   if (/^\/posts(?:\/|$)/.test(req.path)) return next(err(403, 'dashboard_approval_required', "AI only submits drafts. Approve and publish using New Post in the dashboard."));
   if (OAUTH_WRITE.some((re) => re.test(req.path))) return next();
   return next(err(403, 'forbidden', "A connected AI app may only submit drafts and reply to comments and messages. Use the dashboard for this action."));
+});
+// Admin (chat_admin) may only answer customers and repost Stories, from the
+// dashboard. An allowlist, so a route added later stays closed to them.
+const CHAT_ADMIN_ALLOW = [
+  ['GET', /^\/(me|accounts|companies|stats|events|platform-rules)$/],
+  ['*', /^\/conversations(?:\/|$)/],
+  ['*', /^\/messages\/(sync|sync-status|unreplied)$/],
+  ['*', /^\/comments(?:\/|$)/],
+  ['*', /^\/stories(?:\/|$)/],
+];
+api.use((req, _res, next) => {
+  if (!isChatAdmin(req.auth.user)) return next();
+  if (req.auth.via !== 'session') return next(err(403, 'forbidden', 'Admins use LRMsmm from the dashboard only.'));
+  if (CHAT_ADMIN_ALLOW.some(([m, re]) => (m === '*' || m === req.method) && re.test(req.path))) return next();
+  return next(err(403, 'forbidden', 'Admins can only reply to messages and comments and repost Stories. Ask an Owner for this action.'));
 });
 api.get('/ai/connection', sessionOnly, (req, res) => {
   const apps = all(`SELECT t.id,t.scope,t.last_used_at,c.name FROM oauth_tokens t JOIN oauth_clients c ON c.client_id=t.client_id
@@ -481,10 +496,10 @@ const publicMember = (u) => ({ ...publicUser(u), signature: signatureFor(u), acc
 api.get('/users', sessionOnly, requireOwner, (_req, res) => res.json({ data: all('SELECT * FROM users ORDER BY created_at').map(publicMember) }));
 api.post('/users', sessionOnly, requireOwner, (req, res) => {
   const role = ROLES.includes(req.body?.role) ? req.body.role : 'rep';
-  const u = createUser({ ...req.body, role });
+  const u = createUser({ ...req.body, role, hrdOnly: role === 'chat_admin' && !req.body?.password });
   if (req.body?.branch !== undefined) run('UPDATE users SET branch=? WHERE id=?', cleanBranch(req.body.branch), u.id);
-  if (role === 'rep' && Array.isArray(req.body?.account_ids)) setAssignments(u.id, req.body.account_ids);
-  if (role === 'rep' && req.body?.company_ids !== undefined) setCompanyAssignments(u.id, req.body.company_ids);
+  if (role !== 'owner' && Array.isArray(req.body?.account_ids)) setAssignments(u.id, req.body.account_ids);
+  if (role !== 'owner' && req.body?.company_ids !== undefined) setCompanyAssignments(u.id, req.body.company_ids);
   audit(req.auth, 'user.create', 'user', u.id, { email: u.email, role, account_ids: req.body?.account_ids, company_ids: req.body?.company_ids });
   res.status(201).json(publicMember(one('SELECT * FROM users WHERE id=?', u.id)));
 });
@@ -493,7 +508,7 @@ api.patch('/users/:id', sessionOnly, requireOwner, (req, res) => {
   if (!u) throw err(404, 'not_found', "User not found.");
   const b = req.body || {};
   if (b.role !== undefined) {
-    if (!ROLES.includes(b.role)) throw err(400, 'validation_failed', "role must be owner or rep.");
+    if (!ROLES.includes(b.role)) throw err(400, 'validation_failed', "role must be owner, rep or chat_admin.");
     if (u.id === U(req).id && b.role !== 'owner') throw err(400, 'validation_failed', "You cannot downgrade your own role.");
     if (u.role === 'owner' && b.role !== 'owner' && one("SELECT COUNT(*) n FROM users WHERE role='owner'").n <= 1) throw err(400, 'validation_failed', "At least one Owner is required.");
     run('UPDATE users SET role=? WHERE id=?', b.role, u.id);
