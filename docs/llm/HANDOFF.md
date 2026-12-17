@@ -28,6 +28,18 @@ handoff is for.
   API & AI panel, reported by the owner ("codex logged in"); not observed by an
   agent. Still unverified: a real model answer, whether each generator stage's
   JSON schema is satisfied, and image generation.
+- **Operator, contact, verify token, auto-subscribe (2026-12-17, owner):** the
+  public pages default to operator **CV. SUKMEN SAMAYA PRATAMA** and contact
+  **office@lrmcorporation.com** (`metaCallbacks.js`); `.env` may override
+  them, but the earlier setup values (`Liando Reyfort Management`,
+  `EMAIL-BISNIS@domain.com`, `*@domain.com`) are ignored, so the stale server
+  `.env` needs no edit. The webhook verify token can be saved by the Owner in
+  API & AI (encrypted in kv `webhook:verify_token`, never returned, compared
+  in constant time); it overrides `WEBHOOK_VERIFY_TOKEN`. Worker job
+  `webhook_subscriptions` (30 min) subscribes every active Instagram account
+  not yet subscribed. The Meta app passed business verification and is Live
+  (owner, 2026-12-17); App Review for the two permissions is still pending and
+  its screencast must be recorded by the owner with real accounts.
 - **Polling instead of webhooks (2026-12-16, owner's decision):** the Meta app
   cannot go Live without business verification, so webhooks will not be
   delivered. DMs are now polled every minute (`messages` job, was 2 min;

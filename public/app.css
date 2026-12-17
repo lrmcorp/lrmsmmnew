@@ -645,3 +645,7 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .wh-subscribed { background: #dcfce7; color: #166534; }
 .wh-failed { background: #fee2e2; color: #991b1b; }
 @media (max-width: 600px) { .wh-row { grid-template-columns: minmax(0, 1fr) auto; } .wh-row > .small { grid-column: 1 / -1; } }
+.wh-setup { display: flex; flex-direction: column; gap: .5rem; padding: .75rem; border: 1px solid var(--slate-200); border-radius: var(--r-xl, 12px); }
+.wh-setup > div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.wh-setup code { overflow-wrap: anywhere; font-size: .8125rem; }
+.wh-setup input { flex: 1 1 14rem; min-width: 0; }

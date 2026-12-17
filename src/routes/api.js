@@ -17,7 +17,7 @@ import { assertAccount, assertPostView, assertPostEdit, scopeSql, scopeOf, setAs
 import { listCompanies, saveCompany, moveAccount, deleteCompany } from '../services/companies.js';
 import { audit, listAudit } from '../services/audit.js';
 import { bus } from '../services/events.js';
-import { stats as webhookStats } from './webhooks.js';
+import { stats as webhookStats, verifyTokenInfo, setVerifyToken } from './webhooks.js';
 import { config } from '../config.js';
 import * as storytelling from '../services/storytelling.js';
 import * as generator from '../services/generator.js';
@@ -528,7 +528,14 @@ api.get('/admin/failed-posts', requireOwner, (req, res) => res.json({
 }));
 // Instagram webhook subscriptions: see which accounts receive real-time DMs and
 // comments, and subscribe the existing ones after the Meta app is configured.
-api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats }));
+api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats, verify_token: verifyTokenInfo() }));
+api.put('/admin/webhooks/verify-token', W, requireOwner, (req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  if (!/^[A-Za-z0-9_.-]{16,200}$/.test(token)) throw err(400, 'validation_failed', 'The verify token must be 16–200 letters, digits, dots, dashes or underscores.');
+  const info = setVerifyToken(token);
+  audit(req.auth, 'webhooks.verify_token', 'kv', null, { source: info.source });
+  res.json({ verify_token: info });
+});
 api.post('/admin/webhooks/subscribe', W, requireOwner, async (req, res) => {
   const data = await accounts.subscribeAllWebhooks();
   audit(req.auth, 'webhooks.subscribe', 'account', null, { accounts: data.length, failed: data.filter((d) => d.status !== 'subscribed').length });

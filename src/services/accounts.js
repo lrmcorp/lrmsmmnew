@@ -118,6 +118,17 @@ export function webhookSubscriptions() {
     return { account_id: a.id, username: a.username, ...(raw ? JSON.parse(raw) : { status: 'never' }) };
   });
 }
+// Worker job: subscribe every active Instagram account that is not yet
+// subscribed (new, failed or never tried), so no one has to press the button.
+export async function subscribePendingWebhooks() {
+  let n = 0;
+  for (const a of all("SELECT * FROM accounts WHERE platform='instagram' AND status='active'")) {
+    const prev = kvGet(webhookKey(a.id));
+    if (prev && JSON.parse(prev).status === 'subscribed') continue;
+    if ((await subscribeAccountWebhooks(a))?.status === 'subscribed') n++;
+  }
+  return n;
+}
 export async function subscribeAllWebhooks() {
   const out = [];
   for (const a of all("SELECT * FROM accounts WHERE platform='instagram' AND status='active' ORDER BY username")) {

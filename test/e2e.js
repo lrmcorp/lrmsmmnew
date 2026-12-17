@@ -804,6 +804,35 @@ await step('Public Privacy Policy and Terms pages for Meta app settings', async 
 });
 
 
+await step('operator, contact and verify token can change without editing the server .env', async () => {
+  // Defaults, and stale setup values in .env are ignored.
+  for (const [k, v] of [['PRIVACY_OPERATOR', 'Liando Reyfort Management'], ['PRIVACY_CONTACT_EMAIL', 'EMAIL-BISNIS@domain.com']]) process.env[k] = v;
+  for (const p of ['/privacy', '/terms', '/data-deletion']) {
+    const html = await fetch(`${B}${p}`).then((r) => r.text());
+    assert.match(html, /CV\. SUKMEN SAMAYA PRATAMA/, `${p} names the operator`);
+    assert.match(html, /office@lrmcorporation\.com/, `${p} shows the contact`);
+    assert.ok(!/Liando Reyfort Management|EMAIL-BISNIS/.test(html), `${p} has no stale value`);
+  }
+  delete process.env.PRIVACY_OPERATOR; delete process.env.PRIVACY_CONTACT_EMAIL;
+  // The verify token saved by the Owner replaces the .env value.
+  const bad = await http('PUT', '/v1/admin/webhooks/verify-token', { body: { token: 'short' } });
+  assert.equal(bad.status, 400);
+  const saved = await http('PUT', '/v1/admin/webhooks/verify-token', { body: { token: 'lrmsmm_test_token_0123456789' } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.json.verify_token, { set: true, source: 'app', last4: '6789' });
+  assert.equal((await http('GET', '/v1/admin/webhooks')).json.verify_token.source, 'app');
+  const ok = await fetch(`${B}/webhooks/instagram?hub.mode=subscribe&hub.verify_token=lrmsmm_test_token_0123456789&hub.challenge=777`);
+  assert.equal(await ok.text(), '777');
+  assert.equal((await fetch(`${B}/webhooks/instagram?hub.mode=subscribe&hub.verify_token=lrmsmm-verify&hub.challenge=1`)).status, 403, 'the old .env token no longer verifies');
+  assert.ok(!JSON.stringify((await http('GET', '/v1/admin/webhooks')).json).includes('lrmsmm_test_token_0123456789'), 'the token is never returned');
+  // Unsubscribed accounts are subscribed by the worker job.
+  const { subscribePendingWebhooks } = await import('../src/services/accounts.js');
+  run("DELETE FROM kv WHERE k LIKE 'webhook-sub:%'");
+  const n = await subscribePendingWebhooks();
+  assert.ok(n >= 1, 'pending accounts subscribed');
+  assert.equal(await subscribePendingWebhooks(), 0, 'already subscribed accounts are skipped');
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
