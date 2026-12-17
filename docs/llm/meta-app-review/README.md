@@ -24,8 +24,8 @@ status page `/data-deletion?code=…` confirms it (covered by `test/e2e.js`).
 
 **instagram_business_manage_messages**
 
-> LRMsmm is an internal social media management tool used by Liando Reyfort
-> Management's team to run its own brands' Instagram professional accounts.
+> LRMsmm is an internal social media management tool used by CV. SUKMEN
+> SAMAYA PRATAMA's team to run its own brands' Instagram professional accounts.
 > We use instagram_business_manage_messages to show customers' direct
 > messages to those accounts in one shared inbox and to let a team member
 > reply to them from LRMsmm, within Instagram's 24-hour messaging window. A
