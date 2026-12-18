@@ -219,6 +219,15 @@ if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === 'compa
 }
 db.exec('CREATE INDEX IF NOT EXISTS accounts_company ON accounts(company_id);');
 db.exec("UPDATE users SET role='owner' WHERE role='admin'; UPDATE users SET role='rep' WHERE role='member';");
+// Brand access (2026-12-18): accounts belong to a brand; HR Group staff get
+// their brand's accounts automatically, minus per-person exclusions.
+if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === 'brand')) db.exec('ALTER TABLE accounts ADD COLUMN brand TEXT');
+if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'hrd_units')) db.exec('ALTER TABLE users ADD COLUMN hrd_units TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS user_account_denies (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id, account_id)
+);`);
 
 export const now = () => new Date().toISOString();
 export const id = (prefix) => `${prefix}_${crypto.randomBytes(9).toString('base64url')}`;

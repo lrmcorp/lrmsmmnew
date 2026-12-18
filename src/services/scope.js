@@ -1,6 +1,7 @@
 // Access scope: Owner sees everything; Representative only the social accounts assigned to them.
 import { all, one, run, tx } from '../db.js';
 import { err } from '../util.js';
+import { brandAccountIds, deniedAccounts } from './brands.js';
 
 // owner: everything. rep: content and engagement for assigned accounts.
 // chat_admin ("Admin"): only replies to DMs and comments, and reposts Stories,
@@ -13,8 +14,14 @@ export const isOwner = (user) => user?.role === 'owner';
 export function scopeOf(user) {
   if (!user) return [];
   if (isOwner(user)) return null;
-  return all(`SELECT account_id FROM user_accounts WHERE user_id=?
+  const manual = all(`SELECT account_id FROM user_accounts WHERE user_id=?
     UNION SELECT a.id AS account_id FROM accounts a JOIN user_companies uc ON uc.company_id=a.company_id WHERE uc.user_id=?`, user.id, user.id).map((r) => r.account_id);
+  // Brand access from HR Group, minus the Owner's exclusions. Manual grants
+  // above always win, so an Owner can add an account outside the brand.
+  const fresh = one('SELECT hrd_units FROM users WHERE id=?', user.id);
+  const denied = new Set(deniedAccounts(user.id));
+  const brand = brandAccountIds(fresh || user).filter((a) => !denied.has(a));
+  return [...new Set([...manual, ...brand])];
 }
 export function canAccount(user, accountId) {
   const s = scopeOf(user);

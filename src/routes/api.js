@@ -14,6 +14,7 @@ import * as lorium from '../services/lorium.js';
 import * as hrdKpi from '../services/hrd-kpi.js';
 import * as hrg from '../services/hrg-sso.js';
 import { signatureFor } from '../services/signature.js';
+import * as brands from '../services/brands.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
@@ -270,6 +271,12 @@ api.patch('/companies/:id', sessionOnly, requireOwner, (req, res) => {
   audit(req.auth, 'company.update', 'company', company.id, { name: company.name });
   res.json(company);
 });
+api.get('/brands', sessionOnly, requireOwner, (_req, res) => res.json({ data: brands.brandList() }));
+api.put('/accounts/:id/brand', sessionOnly, requireOwner, (req, res) => {
+  const brand = brands.setAccountBrand(req.params.id, req.body?.brand ?? null);
+  audit(req.auth, 'account.brand', 'account', req.params.id, { brand });
+  res.json(accounts.publicAccount(accounts.getAccount(req.params.id)));
+});
 api.put('/accounts/:id/company', sessionOnly, requireOwner, (req, res) => {
   moveAccount(req.params.id, req.body?.company_id);
   audit(req.auth, 'account.company', 'account', req.params.id, { company_id: req.body.company_id });
@@ -499,7 +506,14 @@ api.delete('/apps/:id', sessionOnly, (req, res) => { run('UPDATE oauth_tokens SE
 // Branch shown in reply signatures (Daily Dose, Limitless, Padel, or another
 // short name); empty clears it.
 const cleanBranch = (v) => { const b = String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 40); return b || null; };
-const publicMember = (u) => ({ ...publicUser(u), signature: signatureFor(u), account_ids: u.role === 'owner' ? null : assignedAccounts(u.id), company_ids: u.role === 'owner' ? null : assignedCompanies(u.id) });
+const publicMember = (u) => ({
+  ...publicUser(u), signature: signatureFor(u),
+  account_ids: u.role === 'owner' ? null : assignedAccounts(u.id), company_ids: u.role === 'owner' ? null : assignedCompanies(u.id),
+  // Brand access from HR Group: the units seen at the last sign-in, the
+  // accounts they open, and the ones the Owner excluded for this person.
+  units: brands.userUnits(u), brand_account_ids: u.role === 'owner' ? null : brands.brandAccountIds(u),
+  excluded_account_ids: u.role === 'owner' ? null : brands.deniedAccounts(u.id),
+});
 api.get('/users', sessionOnly, requireOwner, (_req, res) => res.json({ data: all('SELECT * FROM users ORDER BY created_at').map(publicMember) }));
 api.post('/users', sessionOnly, requireOwner, (req, res) => {
   const role = ROLES.includes(req.body?.role) ? req.body.role : 'rep';
@@ -530,7 +544,8 @@ api.patch('/users/:id', sessionOnly, requireOwner, (req, res) => {
   }
   if (Array.isArray(b.account_ids)) setAssignments(u.id, b.account_ids);
   if (b.company_ids !== undefined) setCompanyAssignments(u.id, b.company_ids);
-  audit(req.auth, 'user.update', 'user', u.id, { email: u.email, role: b.role, account_ids: b.account_ids, company_ids: b.company_ids, password_reset: !!b.password });
+  if (b.excluded_account_ids !== undefined) brands.setDenied(u.id, b.excluded_account_ids);
+  audit(req.auth, 'user.update', 'user', u.id, { email: u.email, role: b.role, account_ids: b.account_ids, company_ids: b.company_ids, excluded_account_ids: b.excluded_account_ids, password_reset: !!b.password });
   res.json(publicMember(one('SELECT * FROM users WHERE id=?', u.id)));
 });
 api.put('/users/:id/accounts', sessionOnly, requireOwner, (req, res) => {

@@ -5,6 +5,7 @@
 import { config } from '../config.js';
 import { one, run, id } from '../db.js';
 import { err } from '../util.js';
+import { unitsFrom } from './brands.js';
 
 const DEVICE = 'LRMsmm';
 // Business units, detected from the HRD branch, unit or entity name.
@@ -70,8 +71,11 @@ export function linkHrdUser(profile) {
     u = one('SELECT * FROM users WHERE id=?', uid);
   }
   const unit = unitOf(profile);
-  run(`UPDATE users SET hrd_user_id=COALESCE(?, hrd_user_id), hrd_synced_at=?, name=COALESCE(NULLIF(name,''),?), branch=COALESCE(?, branch) WHERE id=?`,
-    hrdId, new Date().toISOString(), String(profile.name || '').slice(0, 100) || null, unit, u.id);
+  // Brand/unit access follows the latest sign-in: a unit removed in HR Group
+  // removes the brand's accounts here too (manual grants are kept).
+  const units = unitsFrom(profile.units, profile.unit, unit);
+  run(`UPDATE users SET hrd_user_id=COALESCE(?, hrd_user_id), hrd_synced_at=?, name=COALESCE(NULLIF(name,''),?), branch=COALESCE(?, branch), hrd_units=? WHERE id=?`,
+    hrdId, new Date().toISOString(), String(profile.name || '').slice(0, 100) || null, unit, JSON.stringify(units), u.id);
   return one('SELECT * FROM users WHERE id=?', u.id);
 }
 

@@ -9,7 +9,7 @@ const PEOPLE = {
   'lim.staff': { sub: 'kc-lim', email: 'lim.staff@hrgroup.id', email_verified: true, name: 'Lia Mahendra', hrd_user_id: 201, branch: 'Limitless BSD', unit: 'Limitless' },
   'old.staff': { sub: 'kc-old', email: 'old@hrgroup.id', email_verified: true, name: 'Old Staff', hrd_user_id: 103, active: false },
 };
-export const keycloakMock = { codes: new Map(), lastToken: null, issuer: () => `${config.publicUrl}/__mock/keycloak/realms/hrgroup`, aud: 'lrmsmm' };
+export const keycloakMock = { people: PEOPLE, codes: new Map(), lastToken: null, issuer: () => `${config.publicUrl}/__mock/keycloak/realms/hrgroup`, aud: 'lrmsmm' };
 
 const jwt = (payload) => [{ alg: 'RS256', typ: 'JWT' }, payload].map((p) => Buffer.from(JSON.stringify(p)).toString('base64url')).join('.') + '.sig';
 
