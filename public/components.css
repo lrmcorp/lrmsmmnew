@@ -95,7 +95,9 @@ kbd { border:1px solid #dfe4e9;border-radius:4px;background:#fff;padding:1px 4px
 .command-help { font-size:10px;color:#8b95a4;margin:10px 8px 0; }
 @keyframes control-spin { to{transform:rotate(360deg)} }
 @keyframes surface-enter { from{opacity:0;transform:translateY(6px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)} }
-@media(min-width:1024px){.side{height:100dvh}.side>div:first-child{min-height:0;display:flex;flex-direction:column;flex:1}.nav{min-height:0}}
+/* The nav column must be bounded at every width, or the mobile drawer grows
+   past the screen and cannot scroll. dvh follows iOS Safari's visible height. */
+.side{height:100vh;height:100dvh}.side>div:first-child{min-height:0;display:flex;flex-direction:column;flex:1}.nav{min-height:0;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 @media(max-width:1200px){.menu-search-btn span,.menu-search-btn kbd{display:none}.menu-search-btn{width:34px;padding:8px;justify-content:center}}
 @media(max-width:639px){.btn{min-height:42px;padding:10px 13px}.btn.sm{min-height:34px}.panel{border-radius:15px}.pagehead{gap:14px;align-items:flex-start}.pagehead>.row{flex-wrap:wrap}.hdr-r{gap:5px}.menu-search-btn{height:30px;width:30px}.chip{border-radius:8px}.wrap{padding-left:16px;padding-right:16px}dialog .dh,dialog .db,dialog .df{padding:16px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
