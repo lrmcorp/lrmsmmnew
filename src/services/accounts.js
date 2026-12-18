@@ -15,6 +15,7 @@ export function publicAccount(a) {
   if (!a) return null;
   return {
     id: a.id, platform: a.platform, platform_user_id: a.platform_user_id, username: a.username, name: a.name,
+    brand: a.brand || null,
     company_id: a.company_id || null, company_name: a.company_id ? one('SELECT name FROM companies WHERE id=?', a.company_id)?.name || null : null,
     avatar_url: a.avatar_url, status: a.status, last_error: a.last_error, followers_count: a.followers_count,
     token_expires_at: a.token_expires_at, created_at: a.created_at,

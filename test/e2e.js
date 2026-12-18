@@ -1129,6 +1129,51 @@ await step('Sign in with HR Group (Keycloak): code flow with PKCE, linked by HRD
   assert.equal(r.status, 403);
 });
 
+await step('Brand access: HR Group unit opens the brand accounts, follows unit changes, Owner exclusions and grants', async () => {
+  const { keycloakMock } = await import('../src/services/keycloak-mock.js');
+  const signIn = async (hint) => {
+    const jar = {};
+    const keep = (r) => { for (const c of r.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const [k, ...v] = kv.split('='); jar[k] = v.join('='); } };
+    const cookieHeader = () => Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ');
+    let r = await fetch(`${B}/auth/hr-group/start`, { redirect: 'manual' }); keep(r);
+    const auth = new URL(r.headers.get('location')); auth.searchParams.set('login_hint', hint);
+    r = await fetch(auth, { redirect: 'manual' });
+    r = await fetch(r.headers.get('location'), { redirect: 'manual', headers: { cookie: cookieHeader() } }); keep(r);
+    return cookieHeader();
+  };
+  const accts = (await http('GET', '/v1/accounts')).json.data;
+  assert.ok(accts.length >= 2, 'fixture has at least two accounts');
+  const [dd, lim] = accts;
+  // Owner marks the accounts; names are normalised to one canonical label.
+  assert.equal((await http('PUT', `/v1/accounts/${dd.id}/brand`, { body: { brand: 'DAILY DOSE' } })).json.brand, 'Daily Dose');
+  assert.equal((await http('PUT', `/v1/accounts/${lim.id}/brand`, { body: { brand: 'limitless' } })).json.brand, 'Limitless');
+  assert.ok((await http('GET', '/v1/brands')).json.data.includes('Sunrise Padel'));
+  const lia = one("SELECT id FROM users WHERE email='lim.staff@hrgroup.id'").id;
+  run('DELETE FROM user_accounts WHERE user_id=?', lia); run('DELETE FROM user_companies WHERE user_id=?', lia);
+  const mine = async (cookie) => (await fetch(`${B}/v1/accounts`, { headers: { cookie } }).then((x) => x.json())).data.map((a) => a.id);
+  // Limitless staff open only the Limitless account, with no manual assignment.
+  let cookie = await signIn('lim.staff');
+  assert.deepEqual(await mine(cookie), [lim.id]);
+  const member = (await http('GET', '/v1/users')).json.data.find((u) => u.id === lia);
+  assert.deepEqual(member.units, ['Limitless']);
+  assert.deepEqual(member.brand_account_ids, [lim.id]);
+  // The unit changes in HR Group (list format): access follows on the next sign-in.
+  const was = keycloakMock.people['lim.staff'].unit;
+  keycloakMock.people['lim.staff'].unit = ['Daily Dose'];
+  keycloakMock.people['lim.staff'].branch = 'Head Office';
+  cookie = await signIn('lim.staff');
+  assert.deepEqual(await mine(cookie), [dd.id]);
+  // Owner exceptions: exclude the brand account, grant another one by hand.
+  await http('PATCH', `/v1/users/${lia}`, { body: { excluded_account_ids: [dd.id], account_ids: [lim.id] } });
+  assert.deepEqual(await mine(cookie), [lim.id]);
+  assert.equal((await fetch(`${B}/v1/accounts/${dd.id}/brand`, { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: '{"brand":"x"}' })).status, 403, 'staff cannot change brands');
+  // Clean up for later steps.
+  await http('PATCH', `/v1/users/${lia}`, { body: { excluded_account_ids: [], account_ids: [] } });
+  keycloakMock.people['lim.staff'].unit = was; keycloakMock.people['lim.staff'].branch = 'Limitless BSD';
+  await http('PUT', `/v1/accounts/${dd.id}/brand`, { body: { brand: null } });
+  await http('PUT', `/v1/accounts/${lim.id}/brand`, { body: { brand: null } });
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;

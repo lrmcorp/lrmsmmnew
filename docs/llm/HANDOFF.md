@@ -222,6 +222,21 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Brand access from HR Group (2026-12-18).** Owners mark each account with a
+  brand (Companies & Accounts → account menu → Set brand…; `PUT /v1/accounts/:id/brand`,
+  `GET /v1/brands`). Names are canonicalised in `src/services/brands.js`
+  (Daily Dose, Limitless, Sunrise Padel; anything else kept as typed). Each HR
+  Group or HRD sign-in stores the person's units in `users.hrd_units` (claim may be
+  a string, a comma list, an array or objects with name/code), replacing the
+  previous ones. `scopeOf` = manual account grants ∪ company grants ∪ (accounts
+  whose brand matches a unit − `user_account_denies`). Owners exclude brand
+  accounts per person in Team & Access (`excluded_account_ids` on `PATCH /v1/users/:id`);
+  manual grants always win. Owners are unaffected. Tested with the Keycloak mock
+  (e2e step "Brand access…"), including a unit change on the next sign-in. Not
+  verified: the real SSO claim name/format (the admin.hrgroup.id developer will
+  confirm it; set the claim name in API & AI → Sign in with HR Group → unit).
+  Promoting an existing SSO user to Owner is done in Team & Access → Role; sign-in
+  never changes an existing person's role.
 - **Sign in with HR Group / Keycloak (2026-12-18).**
   - Owner's choice: admin access goes through Keycloak `ridho15/hrgroup-keycloak`
     (realm `https://akun.hrgroup.id/realms/hrgroup`, client `lrmsmm`, redirect

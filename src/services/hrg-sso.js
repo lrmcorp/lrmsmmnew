@@ -142,7 +142,8 @@ export async function finishHrg({ code, state, error, error_description }, seale
     name: c.name || [c.given_name, c.family_name].filter(Boolean).join(' ') || c.preferred_username,
     role: pick(c, names.role),
     branch: typeof branch === 'object' && branch ? branch : { name: branch },
-    unit: typeof unit === 'object' && unit ? unit.name : unit,
+    unit: typeof unit === 'object' && unit && !Array.isArray(unit) ? unit.name : (Array.isArray(unit) ? null : unit),
+    units: unit,
     active: c.active,
   });
   return { user, next: flow.next || '/' };
