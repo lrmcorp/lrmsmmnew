@@ -222,6 +222,12 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Owner from HR Group and server promotion (2026-12-18).** A sign-in whose
+  configured role claim or Keycloak client roles (`resource_access.lrmsmm.roles`)
+  contain `owner` makes the person an Owner (audited as `user.role_from_sso`);
+  sign-in never demotes. On the VPS, an existing member can be promoted with
+  `docker exec -i lrmsmmnew-app-1 node --no-warnings scripts/promote-owner.js <email>`
+  (audited, prints no secrets). Tested in e2e; not yet run on production.
 - **Brand access from HR Group (2026-12-18).** Owners mark each account with a
   brand (Companies & Accounts → account menu → Set brand…; `PUT /v1/accounts/:id/brand`,
   `GET /v1/brands`). Names are canonicalised in `src/services/brands.js`
