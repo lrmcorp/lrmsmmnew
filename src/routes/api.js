@@ -12,6 +12,7 @@ import { listReplies } from '../services/reply-log.js';
 import * as stories from '../services/stories.js';
 import * as lorium from '../services/lorium.js';
 import * as hrdKpi from '../services/hrd-kpi.js';
+import * as hrg from '../services/hrg-sso.js';
 import { signatureFor } from '../services/signature.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
 import * as eng from '../services/engagement.js';
@@ -576,6 +577,13 @@ api.put('/admin/lorium', sessionOnly, requireOwner, (req, res) => {
   res.json(r);
 });
 api.post('/admin/lorium/test', sessionOnly, requireOwner, async (_req, res) => res.json(await lorium.testLorium()));
+api.get('/admin/hr-group', sessionOnly, requireOwner, (_req, res) => res.json(hrg.hrgInfo()));
+api.put('/admin/hr-group', sessionOnly, requireOwner, (req, res) => {
+  const r = hrg.saveHrg(req.body || {});
+  audit(req.auth, 'hr_group.update', 'settings', 'hr-group', { secret_changed: req.body?.client_secret !== undefined, claims: r.claims });
+  res.json(r);
+});
+api.post('/admin/hr-group/test', sessionOnly, requireOwner, async (_req, res) => res.json(await hrg.testHrg()));
 api.get('/admin/hrd-kpi', sessionOnly, requireOwner, (req, res) => {
   const out = hrdKpi.hrdKpiInfo();
   if (req.query.fromDate && req.query.toDate) out.preview = hrdKpi.replyKpi({ fromDate: req.query.fromDate, toDate: req.query.toDate });

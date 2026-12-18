@@ -1079,6 +1079,56 @@ await step('Fast-reply KPI points reach HRD through a signed pull', async () => 
   });
 });
 
+await step('Sign in with HR Group (Keycloak): code flow with PKCE, linked by HRD id, inactive refused', async () => {
+  const st = (await http('GET', '/auth/state')).json;
+  assert.equal(st.hr_group_login, true);
+  const info = (await http('GET', '/v1/admin/hr-group')).json;
+  assert.equal(info.redirect_uri, `${B}/api/v1/auth/hr-group/callback`);
+  assert.ok(!JSON.stringify(info).includes('mock-keycloak-secret'), 'the client secret is never returned');
+  // Browser-like walk through the redirects, carrying cookies.
+  const signIn = async (hint) => {
+    const jar = {};
+    const keep = (r) => { for (const c of r.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const [k, ...v] = kv.split('='); jar[k] = v.join('='); } };
+    const cookieHeader = () => Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ');
+    let r = await fetch(`${B}/auth/hr-group/start?next=%2F%23%2Fmessages`, { redirect: 'manual' }); keep(r);
+    const auth = new URL(r.headers.get('location'));
+    assert.equal(auth.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(auth.searchParams.get('client_id'), 'lrmsmm');
+    auth.searchParams.set('login_hint', hint);
+    r = await fetch(auth, { redirect: 'manual' });
+    const cb = r.headers.get('location');
+    assert.ok(cb.startsWith(`${B}/api/v1/auth/hr-group/callback?`), cb);
+    r = await fetch(cb, { redirect: 'manual', headers: { cookie: cookieHeader() } }); keep(r);
+    return { location: r.headers.get('location'), cookie: cookieHeader() };
+  };
+  const ok = await signIn('lim.staff');
+  assert.equal(ok.location, '/#/messages');
+  const me = await fetch(`${B}/auth/state`, { headers: { cookie: ok.cookie } }).then((x) => x.json());
+  assert.equal(me.user.email, 'lim.staff@hrgroup.id');
+  assert.equal(me.user.role, 'chat_admin', 'new people start as Admin');
+  assert.equal(me.user.branch, 'Limitless');
+  assert.equal(one("SELECT hrd_user_id FROM users WHERE email='lim.staff@hrgroup.id'").hrd_user_id, '201', 'linked to the HRD id for KPI');
+  // An existing user (Dewi, linked earlier through HRD) is found again, not duplicated.
+  const before = one("SELECT COUNT(*) n FROM users").n;
+  const dewi = await signIn('dewi.dd');
+  assert.equal(dewi.location, '/#/messages');
+  assert.equal(one("SELECT COUNT(*) n FROM users").n, before);
+  // Inactive HR Group staff are refused with a message on the sign-in page.
+  const old = await signIn('old.staff');
+  assert.match(old.location, /^\/\?signin_error=/);
+  assert.match(decodeURIComponent(old.location), /inactive/);
+  // A callback without the flow cookie (other browser, replay) is refused.
+  const replay = await fetch(`${B}/api/v1/auth/hr-group/callback?code=x&state=y`, { redirect: 'manual' });
+  assert.match(decodeURIComponent(replay.headers.get('location')), /expired or was opened in another browser/);
+  // Owner settings: secret saved encrypted, claim names validated, Admins cannot open it.
+  assert.equal((await http('PUT', '/v1/admin/hr-group', { body: { claims: { hrd_id: 'bad claim!' } } })).status, 400);
+  const saved = await http('PUT', '/v1/admin/hr-group', { body: { client_secret: 'mock-keycloak-secret' } });
+  assert.equal(saved.json.secret_set, true);
+  assert.equal((await http('POST', '/v1/admin/hr-group/test', { body: {} })).json.ok, true);
+  const r = await fetch(`${B}/v1/admin/hr-group`, { headers: { cookie: ok.cookie } });
+  assert.equal(r.status, 403);
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
