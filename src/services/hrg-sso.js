@@ -152,7 +152,10 @@ export async function finishHrg({ code, state, error, error_description }, seale
   // anyone, so an Owner cannot be locked out by an SSO change; Owners change
   // roles in Team & Access.
   const roles = [pick(c, names.role), c.resource_access?.[e.clientId]?.roles].flat().filter((r) => typeof r === 'string').map((r) => r.trim().toLowerCase());
-  if (roles.includes('owner') && user.role !== 'owner') {
+  // The HR Group superadmin is always an Owner here: the only person who sees
+  // every brand. HRG_OWNER_EMAILS can name others; the email must be verified.
+  const ownerEmails = String(process.env.HRG_OWNER_EMAILS ?? 'superadmin@hrgroup.id').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if ((roles.includes('owner') || ownerEmails.includes(String(c.email).trim().toLowerCase())) && user.role !== 'owner') {
     run("UPDATE users SET role='owner' WHERE id=?", user.id);
     audit({ user, via: 'sso' }, 'user.role_from_sso', 'user', user.id, { email: user.email, role: 'owner' });
     user.role = 'owner';

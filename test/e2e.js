@@ -1173,6 +1173,13 @@ await step('Brand access: HR Group unit opens the brand accounts, follows unit c
   keycloakMock.people['boss.hq'].resource_access = { lrmsmm: { roles: ['staff'] } };
   await signIn('boss.hq');
   assert.equal(one("SELECT role FROM users WHERE email='boss@hrgroup.id'").role, 'owner', 'sign-in never demotes');
+  // Only the superadmin holds several brands, as an Owner; staff keep one brand.
+  await signIn('super.admin');
+  assert.equal(one("SELECT role FROM users WHERE email='superadmin@hrgroup.id'").role, 'owner', 'superadmin becomes Owner');
+  keycloakMock.people['lim.staff'].unit = ['Limitless', 'Daily Dose'];
+  keycloakMock.people['lim.staff'].branch = 'Head Office';
+  run("DELETE FROM user_accounts WHERE user_id=?", lia); run("DELETE FROM user_account_denies WHERE user_id=?", lia);
+  assert.deepEqual(await mine(await signIn('lim.staff')), [lim.id], 'staff with several units get only the first brand');
   // Server script: promote an existing member to Owner; unknown emails change nothing.
   const script = (email) => { try { return execFileSync(process.execPath, ['--no-warnings', 'scripts/promote-owner.js', email], { env: { ...process.env }, encoding: 'utf8', stdio: 'pipe' }); } catch (e) { return 'ERR ' + e.stderr; } };
   assert.match(script('nobody@hrgroup.id'), /^ERR No LRMsmm member/);

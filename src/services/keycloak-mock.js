@@ -8,6 +8,7 @@ const PEOPLE = {
   'dewi.dd': { sub: 'kc-dewi', email: 'dewi@hrgroup.id', email_verified: true, name: 'Dewi Pratiwi', hrd_user_id: 101, branch: 'Daily Dose Kemang', unit: 'Daily Dose' },
   'lim.staff': { sub: 'kc-lim', email: 'lim.staff@hrgroup.id', email_verified: true, name: 'Lia Mahendra', hrd_user_id: 201, branch: 'Limitless BSD', unit: 'Limitless' },
   'boss.hq': { sub: 'kc-boss', email: 'boss@hrgroup.id', email_verified: true, name: 'Head Office', hrd_user_id: 301, resource_access: { lrmsmm: { roles: ['owner'] } } },
+  'super.admin': { sub: 'kc-super', email: 'superadmin@hrgroup.id', email_verified: true, name: 'Super Admin', unit: ['Daily Dose', 'Limitless'] },
   'old.staff': { sub: 'kc-old', email: 'old@hrgroup.id', email_verified: true, name: 'Old Staff', hrd_user_id: 103, active: false },
 };
 export const keycloakMock = { people: PEOPLE, codes: new Map(), lastToken: null, issuer: () => `${config.publicUrl}/__mock/keycloak/realms/hrgroup`, aud: 'lrmsmm' };
