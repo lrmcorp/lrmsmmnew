@@ -222,6 +222,13 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Versioned app shell (2026-12-18).** Cloudflare serves `.js/.css` with
+  `max-age=14400` despite the app's `no-cache`, so after a deploy browsers mixed
+  cached and new ES modules and showed a white page. `GET /` now serves
+  `index.html` with every stylesheet/script suffixed `?v=<content hash>` and an
+  import map that versions each module's relative imports (`src/server.js`,
+  `versionedShell`). e2e step "App shell pins scripts…". The Cloudflare Browser
+  Cache TTL setting itself was not changed.
 - **Owner from HR Group and server promotion (2026-12-18).** A sign-in whose
   configured role claim or Keycloak client roles (`resource_access.lrmsmm.roles`)
   contain `owner` makes the person an Owner (audited as `user.role_from_sso`);

@@ -6,6 +6,7 @@ import { loriumMockRouter } from './services/lorium-mock.js';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { one } from './db.js';
@@ -163,6 +164,31 @@ app.get('/connect/:platform/callback', async (req, res) => {
 });
 
 app.use('/v1', express.json({ limit: '2mb' }), api);
+// The app shell pins every script and stylesheet to this release. Cloudflare
+// gives browsers a 4-hour cache on .js/.css regardless of our no-cache header,
+// so without a version a browser mixes old and new ES modules after a deploy,
+// a named import fails and the page stays white. The import map makes the
+// modules' own relative imports carry the same version.
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+let shell = null;
+function versionedShell() {
+  if (shell) return shell;
+  const files = fs.readdirSync(PUBLIC_DIR).filter((f) => /\.(?:js|css)$/.test(f)).sort();
+  const hash = crypto.createHash('sha256');
+  for (const f of files) hash.update(f).update(fs.readFileSync(path.join(PUBLIC_DIR, f)));
+  const v = hash.digest('hex').slice(0, 12);
+  const imports = Object.fromEntries(files.filter((f) => f.endsWith('.js')).map((f) => [`/${f}`, `/${f}?v=${v}`]));
+  const map = `<script type="importmap">${JSON.stringify({ imports })}</script>\n`;
+  let html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')
+    .replace(/(href|src)="\/([\w.-]+\.(?:css|js))"/g, (_m, attr, f) => `${attr}="/${f}?v=${v}"`);
+  html = html.replace('<script type="module"', map + '  <script type="module"');
+  shell = html;
+  return shell;
+}
+app.get(['/', '/index.html'], (_req, res) => {
+  res.set('Cache-Control', 'no-cache, must-revalidate');
+  res.type('html').send(versionedShell());
+});
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], setHeaders(res,file){if(/\.(?:html|js|css)$/.test(file))res.set('Cache-Control','no-cache, must-revalidate');} }));
 
 // ---- errors ----
