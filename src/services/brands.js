@@ -41,7 +41,9 @@ export function userUnits(user) {
 
 /** Accounts a user gets from their brand/unit, before the Owner's exclusions. */
 export function brandAccountIds(user) {
-  const units = userUnits(user).map(key);
+  // Staff hold one brand: only the first unit HR Group sends counts. Several
+  // brands at once are for the superadmin, who is an Owner and sees everything.
+  const units = userUnits(user).slice(0, 1).map(key);
   if (!units.length) return [];
   return all(`SELECT id, brand FROM accounts WHERE brand IS NOT NULL AND status != 'disconnected'`)
     .filter((a) => units.includes(key(a.brand))).map((a) => a.id);

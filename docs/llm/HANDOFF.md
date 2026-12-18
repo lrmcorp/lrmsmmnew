@@ -222,6 +222,12 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **One brand per staff; superadmin is Owner (2026-12-18).** Owner request: only
+  the superadmin holds several brands. `brandAccountIds` uses only the first unit
+  HR Group sends; Owners see every account anyway. A verified HR Group sign-in by
+  an email in `HRG_OWNER_EMAILS` (default `superadmin@hrgroup.id`) becomes Owner
+  (never demoted by sign-in). Tested in e2e with the Keycloak mock; the real
+  superadmin sign-in has not been observed.
 - **Versioned app shell (2026-12-18).** Cloudflare serves `.js/.css` with
   `max-age=14400` despite the app's `no-cache`, so after a deploy browsers mixed
   cached and new ES modules and showed a white page. `GET /` now serves
