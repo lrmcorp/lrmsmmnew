@@ -1187,6 +1187,19 @@ await step('Brand access: HR Group unit opens the brand accounts, follows unit c
   await http('PUT', `/v1/accounts/${lim.id}/brand`, { body: { brand: null } });
 });
 
+await step('App shell pins scripts and styles to the release so a deploy never mixes cached modules', async () => {
+  const r = await fetch(`${B}/`);
+  assert.equal(r.headers.get('cache-control'), 'no-cache, must-revalidate');
+  const html = await r.text();
+  const v = html.match(/src="\/app\.js\?v=([0-9a-f]{12})"/)?.[1];
+  assert.ok(v, 'app.js carries a version');
+  assert.match(html, new RegExp(`href="/app\\.css\\?v=${v}"`));
+  const map = JSON.parse(html.match(/<script type="importmap">(.*?)<\/script>/)[1]);
+  assert.equal(map.imports['/workspace-pages.js'], `/workspace-pages.js?v=${v}`, 'module imports are versioned too');
+  assert.ok(html.indexOf('importmap') < html.indexOf('type="module"'), 'import map comes before the module script');
+  assert.equal((await fetch(`${B}/workspace-pages.js?v=${v}`)).status, 200);
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
