@@ -222,6 +222,30 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Sign in with HR Group / Keycloak (2026-12-18).**
+  - Owner's choice: admin access goes through Keycloak `ridho15/hrgroup-keycloak`
+    (realm `https://akun.hrgroup.id/realms/hrgroup`, client `lrmsmm`, redirect
+    `https://lrmsosmed.playgo.id/api/v1/auth/hr-group/callback`, given by the
+    owner). KPI still goes to hrd.hrgroup.id.
+  - `src/services/hrg-sso.js`: authorization code + PKCE S256, confidential
+    client (`client_secret_post`), state/nonce/verifier in an encrypted 10-minute
+    cookie `lrmsmm_hrg_flow`. The ID token comes from the token endpoint, so
+    iss/aud/exp/nonce are checked, not the signature (OIDC Core 3.1.3.7);
+    userinfo is merged when `sub` matches. Users are linked with
+    `linkHrdUser` (HRD id claim, else email; new people become `chat_admin`
+    with no accounts; `active=false` and role `candidate` are refused).
+  - Routes: `GET /auth/hr-group/start?next=`, `GET /api/v1/auth/hr-group/callback`
+    (errors redirect to `/?signin_error=`), Owner `GET/PUT /v1/admin/hr-group`,
+    `POST /v1/admin/hr-group/test`. `/auth/state.hr_group_login`.
+  - Env `HRG_*` (defaults to the values above); the secret is `HRG_CLIENT_SECRET`
+    or kv `hrg-sso:secret` (encrypted, pasted in API & AI, never returned).
+    Claim names default to `hrd_user_id`, `branch`, `unit`, `hrd_role` and are
+    editable in API & AI. The real claim names were not confirmed: this session
+    could not reach akun.hrgroup.id or read the Keycloak repo.
+  - Sign in with HRD (password pass-through) still works; switch it off once
+    HR Group sign-in is proven. Logout is local only (no Keycloak end-session).
+  - Tested with `src/services/keycloak-mock.js` (e2e step "Sign in with HR Group").
+
 - **Fast-reply KPI to HRD (2026-12-17).**
   - HRD pulls points: `GET /integrations/hrd/reply-kpi?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD`
     (WIB days, max 62), signed like HRD's Time Tracking calls:

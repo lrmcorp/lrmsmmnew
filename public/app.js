@@ -5,6 +5,7 @@ import { videoEditorPage } from './video-editor.js';
 import { webhooksPanel } from './webhooks-panel.js';
 import { loriumPanel } from './lorium-panel.js';
 import { hrdKpiPanel } from './hrd-kpi-panel.js';
+import { hrGroupPanel } from './hr-group-panel.js';
 import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
 import { openReplyKnowledge } from './reply-knowledge.js';
@@ -809,14 +810,17 @@ function overduePopup(n) {
 }
 
 // ---------------- auth (HRD login layout) ----------------
-function authPage(mode) {
+function authPage(mode, st = {}) {
   const next = new URLSearchParams(location.hash.split('?')[1] || '').get('next'),
     setup = mode === 'setup';
+  // Errors from Sign in with HR Group come back as ?signin_error= on the page URL.
+  const ssoError = new URLSearchParams(location.search).get('signin_error');
+  if (ssoError) history.replaceState(null, '', location.pathname + location.hash);
   const error = h('p', {
       class: 'auth-error',
       role: 'alert',
-      hidden: true
-    }),
+      hidden: !ssoError
+    }, ssoError || ''),
     email = h('input', {
       name: 'email',
       type: setup ? 'email' : 'text',
@@ -891,11 +895,14 @@ function authPage(mode) {
       e.currentTarget.textContent = t(show ? 'login.hide' : 'login.show');
       e.currentTarget.setAttribute('aria-pressed', String(show));
     }
-  }, t('login.show')))), error, submit, h('p', {
+  }, t('login.show')))), error, submit, !setup && st.hr_group_login ? h('a', {
+    class: 'btn hr-group-signin',
+    href: '/auth/hr-group/start' + (next && /^\/(?!\/)/.test(next) ? '?next=' + encodeURIComponent(next) : '')
+  }, icon('users'), 'Sign in with HR Group') : null, h('p', {
     class: 'auth-note'
   }, icon('shield'), t('login.secure')), setup ? null : h('p', {
     class: 'auth-note'
-  }, icon('users'), 'Staff can sign in with their HRD account (hrd.hrgroup.id).'));
+  }, icon('users'), st.hr_group_login ? 'Staff use Sign in with HR Group (akun.hrgroup.id).' : 'Staff can sign in with their HRD account (hrd.hrgroup.id).'));
   const feature = (ic, key) => h('div', {
     class: 'feat'
   }, icon(ic), h('div', {}, h('b', {}, t(key + '.heading')), h('p', {}, t(key + '.body'))));
@@ -4978,7 +4985,7 @@ async function pageDeveloper() {
   // plan belongs here too. Same component as Personal settings, so the two can
   // never drift; only one route is mounted at a time.
   const plansPanel = aiPlansPanel({ h, api, toast, errMsg, title: 'Your ChatGPT plan' });
-  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
+  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrGroupPanel({ h, api, toast, errMsg }).panel, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
     class: 'panel'
   }, h('h2', {}, t("ui.copy.0383")), h('p', {
     class: 'muted'
@@ -5556,7 +5563,7 @@ async function route() {
       state.mock = st.mock;
       state.user = st.user;
       if (!st.user) {
-        $app.replaceChildren(authPage(st.needs_setup ? 'setup' : 'login'));
+        $app.replaceChildren(authPage(st.needs_setup ? 'setup' : 'login', st));
         return;
       }
       await loadAccounts();

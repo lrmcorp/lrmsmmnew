@@ -24,6 +24,8 @@ import { startWorker } from './worker.js';
 import { mockRouter } from './meta/mock.js';
 import { audit } from './services/audit.js';
 import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
+import { hrgEnabled, beginHrg, finishHrg, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
+import { keycloakMockRouter } from './services/keycloak-mock.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const app = express();
@@ -35,6 +37,7 @@ app.use((req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next
 if (config.mock) {
   app.use('/__mock/hrd', hrdMockRouter());
   app.use('/__mock/lorium', loriumMockRouter());
+  app.use('/__mock/keycloak', keycloakMockRouter());
   app.use('/__mock', mockRouter());
   console.log('[mock] META_MOCK=1 — Instagram & Threads are simulated at /__mock');
 }
@@ -79,7 +82,7 @@ app.get('/m/:file', async (req, res) => {
 // ---- dashboard auth ----
 const auth = express.Router();
 auth.use(express.json());
-auth.get('/state', (req, res) => res.json({ user: publicUser(sessionUser(req)), needs_setup: config.allowInitialSetup && userCount() === 0, signup_open: config.allowSignup, mock: config.mock, hrd_login: hrdEnabled() }));
+auth.get('/state', (req, res) => res.json({ user: publicUser(sessionUser(req)), needs_setup: config.allowInitialSetup && userCount() === 0, signup_open: config.allowSignup, mock: config.mock, hrd_login: hrdEnabled(), hr_group_login: hrgEnabled() }));
 auth.post('/register', (req, res) => {
   const first = userCount() === 0;
   if (first && !config.allowInitialSetup) throw err(403, 'signup_closed', "Contact your administrator to create an Owner account.");
@@ -102,6 +105,27 @@ auth.post('/login', async (req, res) => {
   res.json({ user: publicUser(u) });
 });
 auth.post('/logout', (req, res) => { endSession(req, res); res.json({ ok: true }); });
+// Sign in with HR Group (Keycloak, akun.hrgroup.id). The flow state lives in a
+// short-lived encrypted cookie; the callback path is the one registered in Keycloak.
+const hrgCookie = { httpOnly: true, sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 10 * 60_000 };
+auth.get('/hr-group/start', async (req, res) => {
+  const { url, flow } = await beginHrg(req.query.next);
+  res.cookie(HRG_FLOW, flow, hrgCookie);
+  res.redirect(302, url);
+});
+app.get(HRG_CALLBACK, async (req, res) => {
+  const sealed = req.cookies?.[HRG_FLOW];
+  res.clearCookie(HRG_FLOW, { path: '/' });
+  try {
+    const { user, next } = await finishHrg(req.query, sealed);
+    startSession(res, req, user.id);
+    audit({ user, via: 'session' }, 'auth.hr_group_login', 'user', user.id, {});
+    res.redirect(302, next);
+  } catch (e) {
+    console.warn('[hr-group] sign-in failed:', e.code || e.message);
+    res.redirect(302, '/?signin_error=' + encodeURIComponent(e.message || 'HR Group sign-in failed.'));
+  }
+});
 auth.post('/password', (req, res) => {
   const u = sessionUser(req);
   if (!u) throw err(401, 'unauthenticated', 'Login dulu');

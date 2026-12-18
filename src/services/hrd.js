@@ -60,16 +60,17 @@ export async function hrdProfile(login, password) {
  */
 export function linkHrdUser(profile) {
   if (String(profile.role || '').toLowerCase() === 'candidate') throw err(403, 'hrd_not_allowed', 'Candidate accounts cannot sign in to LRMsmm.');
+  if (profile.active === false) throw err(403, 'hrd_inactive', 'Your HRD account is inactive. Contact HR.');
   const email = String(profile.email).trim().toLowerCase();
-  const hrdId = String(profile.id);
-  let u = one('SELECT * FROM users WHERE hrd_user_id=?', hrdId) || one('SELECT * FROM users WHERE email=?', email);
+  const hrdId = profile.id != null && String(profile.id).trim() !== '' ? String(profile.id) : null;
+  let u = (hrdId && one('SELECT * FROM users WHERE hrd_user_id=?', hrdId)) || one('SELECT * FROM users WHERE email=?', email);
   if (!u) {
     const uid = id('u');
     run("INSERT INTO users(id,email,name,password_hash,role) VALUES(?,?,?,'!hrd','chat_admin')", uid, email, String(profile.name || '').slice(0, 100) || null);
     u = one('SELECT * FROM users WHERE id=?', uid);
   }
   const unit = unitOf(profile);
-  run(`UPDATE users SET hrd_user_id=?, hrd_synced_at=?, name=COALESCE(NULLIF(name,''),?), branch=COALESCE(?, branch) WHERE id=?`,
+  run(`UPDATE users SET hrd_user_id=COALESCE(?, hrd_user_id), hrd_synced_at=?, name=COALESCE(NULLIF(name,''),?), branch=COALESCE(?, branch) WHERE id=?`,
     hrdId, new Date().toISOString(), String(profile.name || '').slice(0, 100) || null, unit, u.id);
   return one('SELECT * FROM users WHERE id=?', u.id);
 }
