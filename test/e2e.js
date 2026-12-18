@@ -1167,6 +1167,19 @@ await step('Brand access: HR Group unit opens the brand accounts, follows unit c
   await http('PATCH', `/v1/users/${lia}`, { body: { excluded_account_ids: [dd.id], account_ids: [lim.id] } });
   assert.deepEqual(await mine(cookie), [lim.id]);
   assert.equal((await fetch(`${B}/v1/accounts/${dd.id}/brand`, { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: '{"brand":"x"}' })).status, 403, 'staff cannot change brands');
+  // Owner from HR Group: the client role "owner" promotes; a later sign-in without it never demotes.
+  await signIn('boss.hq');
+  assert.equal(one("SELECT role FROM users WHERE email='boss@hrgroup.id'").role, 'owner');
+  keycloakMock.people['boss.hq'].resource_access = { lrmsmm: { roles: ['staff'] } };
+  await signIn('boss.hq');
+  assert.equal(one("SELECT role FROM users WHERE email='boss@hrgroup.id'").role, 'owner', 'sign-in never demotes');
+  // Server script: promote an existing member to Owner; unknown emails change nothing.
+  const script = (email) => { try { return execFileSync(process.execPath, ['--no-warnings', 'scripts/promote-owner.js', email], { env: { ...process.env }, encoding: 'utf8', stdio: 'pipe' }); } catch (e) { return 'ERR ' + e.stderr; } };
+  assert.match(script('nobody@hrgroup.id'), /^ERR No LRMsmm member/);
+  assert.match(script('LIM.STAFF@hrgroup.id'), /is now an Owner \(was Admin\)/);
+  assert.equal(one("SELECT role FROM users WHERE email='lim.staff@hrgroup.id'").role, 'owner');
+  assert.match(script('lim.staff@hrgroup.id'), /already an Owner/);
+  run("UPDATE users SET role='chat_admin' WHERE email='lim.staff@hrgroup.id'");
   // Clean up for later steps.
   await http('PATCH', `/v1/users/${lia}`, { body: { excluded_account_ids: [], account_ids: [] } });
   keycloakMock.people['lim.staff'].unit = was; keycloakMock.people['lim.staff'].branch = 'Limitless BSD';

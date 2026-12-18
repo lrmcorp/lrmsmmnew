@@ -13,6 +13,7 @@ import { config } from '../config.js';
 import { kvGet, kvSet, run } from '../db.js';
 import { err, encrypt, decrypt } from '../util.js';
 import { linkHrdUser } from './hrd.js';
+import { audit } from './audit.js';
 
 const SECRET = 'hrg-sso:secret', CLAIMS = 'hrg-sso:claims';
 export const CALLBACK_PATH = '/api/v1/auth/hr-group/callback';
@@ -146,5 +147,15 @@ export async function finishHrg({ code, state, error, error_description }, seale
     units: unit,
     active: c.active,
   });
+  // Owner from HR Group: the LRMsmm role "owner" in the configured role claim or
+  // in this client's Keycloak roles promotes the person. Sign-in never demotes
+  // anyone, so an Owner cannot be locked out by an SSO change; Owners change
+  // roles in Team & Access.
+  const roles = [pick(c, names.role), c.resource_access?.[e.clientId]?.roles].flat().filter((r) => typeof r === 'string').map((r) => r.trim().toLowerCase());
+  if (roles.includes('owner') && user.role !== 'owner') {
+    run("UPDATE users SET role='owner' WHERE id=?", user.id);
+    audit({ user, via: 'sso' }, 'user.role_from_sso', 'user', user.id, { email: user.email, role: 'owner' });
+    user.role = 'owner';
+  }
   return { user, next: flow.next || '/' };
 }
