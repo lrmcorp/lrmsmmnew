@@ -222,6 +222,19 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **HR Group portal at /hr (2026-12-21).** Same app and server: `/hr` serves the
+  versioned shell with `data-portal="hr"`, HR Group title and icon; the client
+  swaps the logo (sign-in page and sidebar), the brand colour and the sign-in
+  side panel. Sign in with HR Group from `/hr` uses `next=/hr`, so staff land on
+  `/hr`; a refused sign-in returns to `/hr?signin_error=`. Owner settings in
+  API & AI -> HR Group portal (`GET/PUT /v1/admin/portal/hr`): name, colour,
+  optional "by LRMsmm" credit, and a PNG/JPEG/WebP logo (1 MB, stored as
+  `DATA_DIR/portal-hr-logo.png`, 160 px high). The default logo is HR Group's own
+  from hrd.hrgroup.id (`public/brand/hr-group-logo.png`). Public read
+  `GET /portal/hr`. Tested in e2e and a local browser run; not yet seen with a
+  real HR Group account.
+- **Admins open Messages (2026-12-21, #87).** The draft-count request on every
+  page load is closed to chat_admin and failed the first screen; Admins skip it.
 - **Real HR Group claims (2026-12-21).** admin.hrgroup.id confirmed: scope
   `openid profile email hrgroup-org`; claims `hrd_user_id, hrd_role, all_brands,
   brand_codes, brand_names, primary_brand, unit_codes, unit_names, primary_unit,

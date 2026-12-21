@@ -25,7 +25,8 @@ import { startWorker } from './worker.js';
 import { mockRouter } from './meta/mock.js';
 import { audit } from './services/audit.js';
 import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
-import { hrgEnabled, beginHrg, finishHrg, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
+import { hrgEnabled, beginHrg, finishHrg, flowNext, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
+import { hrPortal, hrPortalLogoFile, PORTAL_PATH } from './services/portal.js';
 import { keycloakMockRouter } from './services/keycloak-mock.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -124,7 +125,8 @@ app.get(HRG_CALLBACK, async (req, res) => {
     res.redirect(302, next);
   } catch (e) {
     console.warn('[hr-group] sign-in failed:', e.code || e.message);
-    res.redirect(302, '/?signin_error=' + encodeURIComponent(e.message || 'HR Group sign-in failed.'));
+    const home = flowNext(sealed).startsWith(PORTAL_PATH) ? PORTAL_PATH : '/';
+    res.redirect(302, home + '?signin_error=' + encodeURIComponent(e.message || 'HR Group sign-in failed.'));
   }
 });
 auth.post('/password', (req, res) => {
@@ -188,6 +190,24 @@ function versionedShell() {
 app.get(['/', '/index.html'], (_req, res) => {
   res.set('Cache-Control', 'no-cache, must-revalidate');
   res.type('html').send(versionedShell());
+});
+// The HR Group portal is the same app with HR Group's name, logo and colour.
+const escHtml = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+app.get([PORTAL_PATH, PORTAL_PATH + '/'], (_req, res) => {
+  const p = hrPortal();
+  res.set('Cache-Control', 'no-cache, must-revalidate');
+  res.type('html').send(versionedShell()
+    .replace('<html lang="en">', '<html lang="en" data-portal="hr">')
+    .replace(/<title>[^<]*<\/title>/, `<title>${escHtml(p.name)} · Social Media</title>`)
+    .replace(/href="\/brand\/favicon\.png"/g, `href="${escHtml(p.icon_url)}"`)
+    .replace('<meta name="theme-color" content="#ffffff">', `<meta name="theme-color" content="${escHtml(p.color)}">`));
+});
+app.get('/portal/hr', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.json(hrPortal()); });
+app.get('/portal/hr/logo', (_req, res) => {
+  const file = hrPortalLogoFile();
+  if (!file) return res.redirect(302, '/brand/hr-group-logo.png');
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.type('png').sendFile(file);
 });
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], setHeaders(res,file){if(/\.(?:html|js|css)$/.test(file))res.set('Cache-Control','no-cache, must-revalidate');} }));
 

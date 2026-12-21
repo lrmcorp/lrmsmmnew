@@ -537,3 +537,5 @@ html body { font-family:var(--font); font-size:var(--fs-md); line-height:1.45; }
   .ui-carousel-dots>button { min-width:40px; min-height:40px; }
 }
 .ui-carousel-dots { flex-wrap:wrap; }
+/* HR Group portal (/hr): the configured logo keeps its own proportions. */
+.logo.portal-logo{gap:10px;align-items:center}.logo.portal-logo>img{width:auto;height:34px;max-width:13rem;object-fit:contain}.logo.portal-logo .portal-by{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--c-muted);white-space:nowrap}.logo.portal-logo .portal-by img{width:auto;height:16px}.auth-or{text-align:center;margin:2px 0 0}

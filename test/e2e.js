@@ -1210,6 +1210,49 @@ await step('App shell pins scripts and styles to the release so a deploy never m
   assert.equal((await fetch(`${B}/workspace-pages.js?v=${v}`)).status, 200);
 });
 
+await step('HR Group portal at /hr: own name, logo and colour, sign-in comes back to /hr, Owner-only settings', async () => {
+  const html = await fetch(`${B}/hr`).then((x) => x.text());
+  assert.match(html, /<html lang="en" data-portal="hr">/);
+  assert.match(html, /<title>HR Group · Social Media<\/title>/);
+  assert.match(html, /src="\/app\.js\?v=[0-9a-f]{12}"/, 'same versioned app');
+  assert.match(html, /href="\/brand\/hr-group-icon\.png"/);
+  const main = await fetch(`${B}/`).then((x) => x.text());
+  assert.ok(!main.includes('data-portal'), 'the main address keeps the LRMsmm look');
+  const pub = await fetch(`${B}/portal/hr`).then((x) => x.json());
+  assert.deepEqual([pub.name, pub.color, pub.logo_url, pub.show_lrm], ['HR Group', '#1e293b', '/brand/hr-group-logo.png', false]);
+  assert.equal((await fetch(`${B}${pub.logo_url}`)).status, 200);
+  // Owner: colour, name, credit and an uploaded logo; bad values refused.
+  assert.equal((await http('PUT', '/v1/admin/portal/hr', { body: { color: 'red' } })).status, 400);
+  assert.equal((await http('PUT', '/v1/admin/portal/hr', { body: { logo: 'data:image/svg+xml;base64,PHN2Zz4=' } })).status, 400);
+  const png = await sharp({ create: { width: 600, height: 200, channels: 4, background: '#7a1f3d' } }).png().toBuffer();
+  const saved = await http('PUT', '/v1/admin/portal/hr', { body: { name: 'HR Group Social', color: '#7A1F3D', show_lrm: true, logo: 'data:image/png;base64,' + png.toString('base64') } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual([saved.json.name, saved.json.color, saved.json.show_lrm, saved.json.custom_logo], ['HR Group Social', '#7a1f3d', true, true]);
+  const logo = await fetch(`${B}${saved.json.logo_url}`);
+  assert.equal(logo.headers.get('content-type'), 'image/png');
+  assert.equal((await sharp(Buffer.from(await logo.arrayBuffer())).metadata()).height, 160, 'logo normalised to 160px high');
+  assert.match(await fetch(`${B}/hr`).then((x) => x.text()), /<title>HR Group Social · Social Media<\/title>/);
+  assert.equal(one("SELECT COUNT(*) n FROM audit_log WHERE action='portal.update'").n, 1);
+  const reset = await http('PUT', '/v1/admin/portal/hr', { body: { reset_logo: true } });
+  assert.equal(reset.json.logo_url, '/brand/hr-group-logo.png');
+  // Sign in with HR Group from /hr lands back on /hr; a refused sign-in too.
+  const viaPortal = async (hint) => {
+    const jar = {};
+    const keep = (r) => { for (const c of r.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const [k, ...v] = kv.split('='); jar[k] = v.join('='); } };
+    let r = await fetch(`${B}/auth/hr-group/start?next=${encodeURIComponent('/hr#/messages')}`, { redirect: 'manual' }); keep(r);
+    const auth = new URL(r.headers.get('location')); auth.searchParams.set('login_hint', hint);
+    r = await fetch(auth, { redirect: 'manual' });
+    r = await fetch(r.headers.get('location'), { redirect: 'manual', headers: { cookie: Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ') } });
+    keep(r);
+    return { location: r.headers.get('location'), cookie: Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ') };
+  };
+  const staff = await viaPortal('lim.staff');
+  assert.equal(staff.location, '/hr#/messages');
+  assert.match((await viaPortal('old.staff')).location, /^\/hr\?signin_error=/);
+  // Staff cannot change the portal.
+  assert.equal((await fetch(`${B}/v1/admin/portal/hr`, { method: 'PUT', headers: { cookie: staff.cookie, 'content-type': 'application/json' }, body: '{"color":"#000000"}' })).status, 403);
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;

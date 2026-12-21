@@ -114,6 +114,11 @@ function decodeJwtPayload(jwt) {
 }
 const pick = (obj, path) => String(path).split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
+/** Where a failed sign-in should land: back on the page it started from. */
+export function flowNext(sealed) {
+  try { const next = String(JSON.parse(decrypt(sealed)).next || '/'); return /^\/(?!\/)/.test(next) ? next : '/'; } catch { return '/'; }
+}
+
 /** Completes the code flow and returns the linked LRMsmm user plus where to go next. */
 export async function finishHrg({ code, state, error, error_description }, sealedFlow) {
   if (error) throw err(401, 'hrg_denied', `HR Group sign-in was cancelled or refused (${String(error_description || error).slice(0, 200)}).`);
