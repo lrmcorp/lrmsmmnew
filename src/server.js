@@ -109,10 +109,16 @@ auth.post('/login', async (req, res) => {
 auth.post('/logout', (req, res) => { endSession(req, res); res.json({ ok: true }); });
 // Sign in with HR Group (Keycloak, akun.hrgroup.id). The flow state lives in a
 // short-lived encrypted cookie; the callback path is the one registered in Keycloak.
-const hrgCookie = { httpOnly: true, sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 10 * 60_000 };
+const hrgCookie = { httpOnly: true, sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 30 * 60_000 };
+// One flow cookie per sign-in attempt, named after its state, so a second tab
+// or a reload that starts another sign-in never overwrites the one in progress.
+const flowCookieName = (state) => `${HRG_FLOW}_${String(state || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 16)}`;
+const HRG_RETRY = 'lrmsmm_hrg_retry';
+// Remembers that this browser uses the /hr portal, for errors whose flow is lost.
+const PORTAL_COOKIE = 'lrmsmm_portal';
 auth.get('/hr-group/start', async (req, res) => {
   const { url, flow } = await beginHrg(req.query.next);
-  res.cookie(HRG_FLOW, flow, hrgCookie);
+  res.cookie(flowCookieName(new URL(url).searchParams.get('state')), flow, hrgCookie);
   res.redirect(302, url);
 });
 // Sign out of LRMsmm and of akun.hrgroup.id, then back to the portal, which
@@ -128,7 +134,9 @@ auth.get('/hr-group/logout', async (req, res) => {
   catch { res.redirect(302, PORTAL_PATH + '?signin_error=' + encodeURIComponent('Signed out of LRMsmm. HR Group sign-out could not be reached.')); }
 });
 app.get(HRG_CALLBACK, async (req, res) => {
-  const sealed = req.cookies?.[HRG_FLOW];
+  const name = flowCookieName(req.query.state);
+  const sealed = req.cookies?.[name] || req.cookies?.[HRG_FLOW];
+  res.clearCookie(name, { path: '/' });
   res.clearCookie(HRG_FLOW, { path: '/' });
   try {
     const { user, next, idToken } = await finishHrg(req.query, sealed);
@@ -136,10 +144,18 @@ app.get(HRG_CALLBACK, async (req, res) => {
     // Kept (encrypted) only so signing out can end the HR Group session too.
     if (idToken) res.cookie(HRG_IDT, encrypt(idToken), { ...hrgCookie, maxAge: 30 * 864e5 });
     audit({ user, via: 'session' }, 'auth.hr_group_login', 'user', user.id, {});
+    res.clearCookie(HRG_RETRY, { path: '/' });
     res.redirect(302, next);
   } catch (e) {
     console.warn('[hr-group] sign-in failed:', e.code || e.message);
-    const home = flowNext(sealed).startsWith(PORTAL_PATH) ? PORTAL_PATH : '/';
+    const home = (sealed ? flowNext(sealed).startsWith(PORTAL_PATH) : Boolean(req.cookies?.[PORTAL_COOKIE])) ? PORTAL_PATH : '/';
+    // A lost or stale flow (expired, other tab, other browser) starts once more:
+    // the person is already signed in at akun.hrgroup.id, so it completes at once.
+    if (e.code === 'hrg_state' && !req.cookies?.[HRG_RETRY]) {
+      res.cookie(HRG_RETRY, '1', { ...hrgCookie, maxAge: 2 * 60_000 });
+      return res.redirect(302, '/auth/hr-group/start?next=' + encodeURIComponent(home));
+    }
+    res.clearCookie(HRG_RETRY, { path: '/' });
     res.redirect(302, home + '?signin_error=' + encodeURIComponent(e.message || 'HR Group sign-in failed.'));
   }
 });
@@ -213,9 +229,11 @@ app.get([PORTAL_PATH, PORTAL_PATH + '/'], (req, res) => {
   // while Sign in with HR Group is switched off. Sign-out ends the HR Group
   // session too, so coming back here asks for the password again.
   if (hrgEnabled() && !sessionUser(req) && req.query.signin_error === undefined) {
+    res.cookie(PORTAL_COOKIE, 'hr', { sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 365 * 864e5 });
     return res.redirect(302, '/auth/hr-group/start?next=' + encodeURIComponent(PORTAL_PATH));
   }
   const p = hrPortal();
+  res.cookie(PORTAL_COOKIE, 'hr', { sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 365 * 864e5 });
   res.set('Cache-Control', 'no-cache, must-revalidate');
   res.type('html').send(versionedShell()
     .replace('<html lang="en">', '<html lang="en" data-portal="hr">')
