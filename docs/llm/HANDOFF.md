@@ -231,7 +231,10 @@ anything else; the summary line alone is useless for diagnosis.
   optional "by LRMsmm" credit, and a PNG/JPEG/WebP logo (1 MB, stored as
   `DATA_DIR/portal-hr-logo.png`, 160 px high). The default logo is HR Group's own
   from hrd.hrgroup.id (`public/brand/hr-group-logo.png`). Public read
-  `GET /portal/hr`. Tested in e2e and a local browser run; not yet seen with a
+  `GET /portal/hr`. Signed out, `/hr` redirects straight to the HR Group
+  username/password form (`/auth/hr-group/start?next=/hr`); the portal page shows
+  only after a sign-out (`?signed_out=1`) or a refused sign-in (`?signin_error=`),
+  with a single Sign in with HR Group button and no password form. Tested in e2e and a local browser run; not yet seen with a
   real HR Group account.
 - **Admins open Messages (2026-12-21, #87).** The draft-count request on every
   page load is closed to chat_admin and failed the first screen; Admins skip it.

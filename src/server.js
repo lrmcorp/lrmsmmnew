@@ -193,7 +193,13 @@ app.get(['/', '/index.html'], (_req, res) => {
 });
 // The HR Group portal is the same app with HR Group's name, logo and colour.
 const escHtml = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-app.get([PORTAL_PATH, PORTAL_PATH + '/'], (_req, res) => {
+app.get([PORTAL_PATH, PORTAL_PATH + '/'], (req, res) => {
+  // Staff go straight to the HR Group username and password form. The portal
+  // page itself is shown when signed in, after a refused sign-in or a sign-out
+  // (no loop), and while Sign in with HR Group is switched off.
+  if (hrgEnabled() && !sessionUser(req) && req.query.signin_error === undefined && req.query.signed_out === undefined) {
+    return res.redirect(302, '/auth/hr-group/start?next=' + encodeURIComponent(PORTAL_PATH));
+  }
   const p = hrPortal();
   res.set('Cache-Control', 'no-cache, must-revalidate');
   res.type('html').send(versionedShell()
