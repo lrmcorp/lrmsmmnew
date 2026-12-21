@@ -676,7 +676,7 @@ function shell(active, content, ownCleanup = null) {
           await api('POST', '/auth/logout');
           state.user = null;state.accounts=[];state.companies=[];state.brandProfiles={};state.aiSettings=null;state.scope=null;accountsCache=null;
           live.stop();
-          go('/login');
+          if (portal) location.replace('/hr?signed_out=1');else go('/login');
         }
       }, icon('logout'), t('nav.signout'))));
     }
@@ -894,6 +894,10 @@ function authPage(mode, st = {}) {
     class: 'btn primary',
     type: 'submit'
   }, setup ? t('login.setup.title') : t('login.cta'));
+  // The HR Group portal signs in through HR Group only; it falls back to the
+  // password form only while HR Group sign-in is switched off.
+  const ssoOnly = Boolean(portal && !setup && st.hr_group_login);
+  const signedOut = new URLSearchParams(location.search).has('signed_out');
   // From the HR Group portal the button leads first and comes back to /hr.
   const ssoNext = next && /^\/(?!\/)/.test(next) ? next : '';
   const ssoButton = h('a', {
@@ -921,9 +925,7 @@ function authPage(mode, st = {}) {
         submit.textContent = setup ? t('login.setup.title') : t('login.cta');
       }
     }
-  }, logo('div'), h('h1', {}, setup ? t('login.setup.title') : t('login.title')), h('p', {}, setup ? t('login.setup.sub') : portal ? 'Sign in with your HR Group account to answer Instagram messages and comments for your brand.' : t('login.sub')), portal && !setup && st.hr_group_login ? [ssoButton, h('p', {
-    class: 'auth-or muted small'
-  }, 'Or sign in with an LRMsmm account')] : null, setup ? h('label', {
+  }, logo('div'), h('h1', {}, setup ? t('login.setup.title') : t('login.title')), h('p', {}, setup ? t('login.setup.sub') : portal ? 'Sign in with your HR Group account to answer Instagram messages and comments for your brand.' : t('login.sub')), ssoOnly ? [signedOut && !ssoError ? h('p', { class: 'auth-note', role: 'status' }, icon('shield'), 'You are signed out.') : null, error, ssoButton] : null, ssoOnly ? null : [setup ? h('label', {
     class: 'field'
   }, t('login.name'), h('input', {
     name: 'name',
@@ -946,17 +948,22 @@ function authPage(mode, st = {}) {
       e.currentTarget.textContent = t(show ? 'login.hide' : 'login.show');
       e.currentTarget.setAttribute('aria-pressed', String(show));
     }
-  }, t('login.show')))), error, submit, !setup && st.hr_group_login && !portal ? ssoButton : null, h('p', {
+  }, t('login.show')))), error, submit, !setup && st.hr_group_login && !portal ? ssoButton : null], h('p', {
     class: 'auth-note'
-  }, icon('shield'), t('login.secure')), setup ? null : h('p', {
+  }, icon('shield'), ssoOnly ? 'You sign in on akun.hrgroup.id; LRMsmm never sees your password.' : t('login.secure')), setup ? null : h('p', {
     class: 'auth-note'
-  }, icon('users'), st.hr_group_login ? 'Staff use Sign in with HR Group (akun.hrgroup.id).' : 'Staff can sign in with their HRD account (hrd.hrgroup.id).'));
+  }, icon('users'), ssoOnly ? 'Use the same username or email and password as HRD.' : st.hr_group_login ? 'Staff use Sign in with HR Group (akun.hrgroup.id).' : 'Staff can sign in with their HRD account (hrd.hrgroup.id).'));
   const staffFeature = (ic, heading, body) => h('div', {
     class: 'feat'
   }, icon(ic), h('div', {}, h('b', {}, heading), h('p', {}, body)));
   const feature = (ic, key) => h('div', {
     class: 'feat'
   }, icon(ic), h('div', {}, h('b', {}, t(key + '.heading')), h('p', {}, t(key + '.body'))));
+  // In the portal a session that ends mid-use goes straight back to HR Group.
+  if (ssoOnly && !ssoError && !signedOut) {
+    location.replace(ssoButton.href);
+    return h('div', { class: 'auth' }, h('p', { class: 'auth-note', role: 'status' }, 'Opening HR Group sign-in…'));
+  }
   return h('div', {
     class: 'auth'
   }, h('div', {
