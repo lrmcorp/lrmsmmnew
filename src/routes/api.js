@@ -4,6 +4,7 @@ import express from 'express';
 import { authenticate, requireWrite, requireOwner, createApiKey, listApiKeys, revokeApiKey, publicUser, createUser, revokeAllMachineAccess } from '../auth.js';
 import { all, run, one, now, kvGet, kvSet } from '../db.js';
 import { err, hashPassword } from '../util.js';
+import { hrPortal, saveHrPortal } from '../services/portal.js';
 import * as accounts from '../services/accounts.js';
 import * as posts from '../services/posts.js';
 import * as media from '../services/media.js';
@@ -592,6 +593,12 @@ api.put('/admin/lorium', sessionOnly, requireOwner, (req, res) => {
   res.json(r);
 });
 api.post('/admin/lorium/test', sessionOnly, requireOwner, async (_req, res) => res.json(await lorium.testLorium()));
+api.get('/admin/portal/hr', sessionOnly, requireOwner, (_req, res) => res.json(hrPortal()));
+api.put('/admin/portal/hr', sessionOnly, requireOwner, async (req, res) => {
+  const p = await saveHrPortal(req.body || {});
+  audit(req.auth, 'portal.update', 'portal', 'hr', { name: p.name, color: p.color, show_lrm: p.show_lrm, custom_logo: p.custom_logo });
+  res.json(p);
+});
 api.get('/admin/hr-group', sessionOnly, requireOwner, (_req, res) => res.json(hrg.hrgInfo()));
 api.put('/admin/hr-group', sessionOnly, requireOwner, (req, res) => {
   const r = hrg.saveHrg(req.body || {});

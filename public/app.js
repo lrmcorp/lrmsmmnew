@@ -5,7 +5,7 @@ import { videoEditorPage } from './video-editor.js';
 import { webhooksPanel } from './webhooks-panel.js';
 import { loriumPanel } from './lorium-panel.js';
 import { hrdKpiPanel } from './hrd-kpi-panel.js';
-import { hrGroupPanel } from './hr-group-panel.js';
+import { hrGroupPanel, hrPortalPanel } from './hr-group-panel.js';
 import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
 import { openReplyKnowledge } from './reply-knowledge.js';
@@ -22,6 +22,31 @@ import { HERO, PLAT_SVG } from './icons.js';
 const $app = document.getElementById('app');
 document.documentElement.lang = 'en';
 document.title = t('common.app.title');
+// HR Group portal (/hr): the same app with HR Group's name, logo and colour.
+const PORTAL = document.documentElement.dataset.portal === 'hr' ? 'hr' : null;
+let portal = null;
+const appName = () => portal?.name || 'LRMsmm';
+async function loadPortal() {
+  if (!PORTAL || portal) return;
+  try { portal = await fetch('/portal/hr', { credentials: 'same-origin' }).then(r => r.json()); }
+  catch { portal = { name: 'HR Group', color: '#1e293b', logo_url: '/brand/hr-group-logo.png', show_lrm: false }; }
+  applyPortal();
+}
+function applyPortal() {
+  const c = /^#[0-9a-f]{6}$/i.test(portal.color || '') ? portal.color : '#1e293b';
+  document.title = `${portal.name} · Social Media`;
+  let st = document.getElementById('portal-theme');
+  if (!st) { st = document.createElement('style'); st.id = 'portal-theme'; document.head.appendChild(st); }
+  const dark = `color-mix(in srgb,${c} 82%,#000)`, soft = `color-mix(in srgb,${c} 9%,#fff)`, line = `color-mix(in srgb,${c} 26%,#fff)`;
+  st.textContent = `html[data-portal=hr]{--c-brand:${c};--c-brand-2:${dark};--c-brand-soft:${soft};--c-brand-line:${line}}
+html[data-portal=hr] .btn.primary{background:${c};border-color:${c};color:#fff}
+html[data-portal=hr] .btn.primary:hover{background:${dark};border-color:${dark}}
+html[data-portal=hr] .nav a.on{background:${soft};color:${c};border-left-color:${c};box-shadow:inset 0 0 0 1px ${line}}
+html[data-portal=hr] .auth-side{background:${c};color:#fff}
+html[data-portal=hr] .auth-side h2,html[data-portal=hr] .auth-side b{color:#fff}
+html[data-portal=hr] .auth-side p{color:color-mix(in srgb,#fff 78%,${c})}
+html[data-portal=hr] ::selection{background:${c};color:#fff}`;
+}
 
 // ---------------- helpers ----------------
 function h(tag, attrs = {}, ...kids) {
@@ -91,7 +116,19 @@ const icon = k => {
 // The lockup is served at its own 2000x569 and sized by height alone, so the
 // browser scales it on its native proportions and never stretches it. The light
 // variant is the same artwork in white, for the dark panel on the sign-in page.
-const logo = (tag = 'a', attrs = {}) => h(tag, {
+const logo = (tag = 'a', attrs = {}) => portal ? h(tag, {
+  class: 'logo portal-logo',
+  href: tag === 'a' ? '#/' : null,
+  ...attrs
+}, h('img', {
+  src: portal.logo_url,
+  alt: portal.name
+}), portal.show_lrm ? h('span', {
+  class: 'portal-by'
+}, 'by ', h('img', {
+  src: '/brand/lrm-mark.png',
+  alt: 'LRMsmm'
+})) : null) : h(tag, {
   class: 'logo',
   href: tag === 'a' ? '#/' : null,
   ...attrs
@@ -562,7 +599,7 @@ function shell(active, content, ownCleanup = null) {
     label: t("settings.title"),
     group: t("ui.copy.0023")
   } : {
-    label: 'LRMsmm',
+    label: appName(),
     group: ''
   });
   content.classList.add('wrap');
@@ -791,7 +828,7 @@ const live = {
       el.title = b?.title || '';
     }
     const o = state.stats.messages_overdue || 0;
-    document.title = o ? `(${o}) LRMsmm` : 'LRMsmm';
+    document.title = o ? `(${o}) ${appName()}` : (portal ? `${portal.name} · Social Media` : 'LRMsmm');
     if (o > state.lastOverdue) overduePopup(o);
     state.lastOverdue = o;
   }
@@ -857,6 +894,12 @@ function authPage(mode, st = {}) {
     class: 'btn primary',
     type: 'submit'
   }, setup ? t('login.setup.title') : t('login.cta'));
+  // From the HR Group portal the button leads first and comes back to /hr.
+  const ssoNext = next && /^\/(?!\/)/.test(next) ? next : '';
+  const ssoButton = h('a', {
+    class: portal ? 'btn primary hr-group-signin' : 'btn hr-group-signin',
+    href: '/auth/hr-group/start' + (portal ? '?next=' + encodeURIComponent('/hr' + (ssoNext ? '#' + ssoNext : '')) : ssoNext ? '?next=' + encodeURIComponent(ssoNext) : '')
+  }, icon('users'), 'Sign in with HR Group');
   const form = h('form', {
     class: 'auth-card',
     onsubmit: async e => {
@@ -878,7 +921,9 @@ function authPage(mode, st = {}) {
         submit.textContent = setup ? t('login.setup.title') : t('login.cta');
       }
     }
-  }, logo('div'), h('h1', {}, setup ? t('login.setup.title') : t('login.title')), h('p', {}, setup ? t('login.setup.sub') : t('login.sub')), setup ? h('label', {
+  }, logo('div'), h('h1', {}, setup ? t('login.setup.title') : t('login.title')), h('p', {}, setup ? t('login.setup.sub') : portal ? 'Sign in with your HR Group account to answer Instagram messages and comments for your brand.' : t('login.sub')), portal && !setup && st.hr_group_login ? [ssoButton, h('p', {
+    class: 'auth-or muted small'
+  }, 'Or sign in with an LRMsmm account')] : null, setup ? h('label', {
     class: 'field'
   }, t('login.name'), h('input', {
     name: 'name',
@@ -901,14 +946,14 @@ function authPage(mode, st = {}) {
       e.currentTarget.textContent = t(show ? 'login.hide' : 'login.show');
       e.currentTarget.setAttribute('aria-pressed', String(show));
     }
-  }, t('login.show')))), error, submit, !setup && st.hr_group_login ? h('a', {
-    class: 'btn hr-group-signin',
-    href: '/auth/hr-group/start' + (next && /^\/(?!\/)/.test(next) ? '?next=' + encodeURIComponent(next) : '')
-  }, icon('users'), 'Sign in with HR Group') : null, h('p', {
+  }, t('login.show')))), error, submit, !setup && st.hr_group_login && !portal ? ssoButton : null, h('p', {
     class: 'auth-note'
   }, icon('shield'), t('login.secure')), setup ? null : h('p', {
     class: 'auth-note'
   }, icon('users'), st.hr_group_login ? 'Staff use Sign in with HR Group (akun.hrgroup.id).' : 'Staff can sign in with their HRD account (hrd.hrgroup.id).'));
+  const staffFeature = (ic, heading, body) => h('div', {
+    class: 'feat'
+  }, icon(ic), h('div', {}, h('b', {}, heading), h('p', {}, body)));
   const feature = (ic, key) => h('div', {
     class: 'feat'
   }, icon(ic), h('div', {}, h('b', {}, t(key + '.heading')), h('p', {}, t(key + '.body'))));
@@ -920,7 +965,7 @@ function authPage(mode, st = {}) {
     class: 'auth-main'
   }, form, h('aside', {
     class: 'auth-side'
-  }, h('h2', {}, t('login.panel.title')), feature('bolt', 'login.panel.1'), feature('cal', 'login.panel.2'), feature('chat', 'login.panel.3'))));
+  }, ...(portal ? [h('h2', {}, 'Answer customers for your brand'), staffFeature('chat', 'Messages and comments', 'Instagram DMs and comments for your brand accounts, in one place.'), staffFeature('bolt', 'Fast replies count', 'Your first reply is timed and adds points to your KPI in HRD.'), staffFeature('img', 'Story reposts', 'Repost Stories that mention your brand.')] : [h('h2', {}, t('login.panel.title')), feature('bolt', 'login.panel.1'), feature('cal', 'login.panel.2'), feature('chat', 'login.panel.3')]))));
 }
 
 // ---------------- home (HRD Beranda layout) ----------------
@@ -4991,7 +5036,7 @@ async function pageDeveloper() {
   // plan belongs here too. Same component as Personal settings, so the two can
   // never drift; only one route is mounted at a time.
   const plansPanel = aiPlansPanel({ h, api, toast, errMsg, title: 'Your ChatGPT plan' });
-  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrGroupPanel({ h, api, toast, errMsg }).panel, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
+  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrGroupPanel({ h, api, toast, errMsg }).panel, hrPortalPanel({ h, api, toast, errMsg }).panel, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
     class: 'panel'
   }, h('h2', {}, t("ui.copy.0383")), h('p', {
     class: 'muted'
@@ -5542,6 +5587,7 @@ let cleanupInFlight = null;
 const cleanupFor = new WeakMap();
 async function route() {
   const nav = ++navSeq;
+  await loadPortal();
   document.querySelectorAll('#toast>div:not([data-persistent])').forEach(n => n.remove());
   setNavigation(false);
   const path = (location.hash.slice(1) || '/').split('?')[0];
