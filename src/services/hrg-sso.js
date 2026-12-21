@@ -86,6 +86,17 @@ async function discover() {
   discovery = { issuer: e.issuer, at: Date.now(), doc };
   return doc;
 }
+/** akun.hrgroup.id's end-session URL, so signing out also ends the HR Group
+ *  session and the next sign-in asks for the username and password again. */
+export async function hrgLogoutUrl(idTokenHint, postLogoutRedirect) {
+  const d = await discover();
+  if (!d.end_session_endpoint) return null;
+  const u = new URL(d.end_session_endpoint);
+  u.searchParams.set('client_id', env().clientId);
+  u.searchParams.set('post_logout_redirect_uri', postLogoutRedirect);
+  if (idTokenHint) u.searchParams.set('id_token_hint', idTokenHint);
+  return u.toString();
+}
 export async function testHrg() {
   const d = await discover();
   return { ok: true, issuer: d.issuer, authorization_endpoint: d.authorization_endpoint, claims_supported: d.claims_supported || null };
@@ -185,5 +196,5 @@ export async function finishHrg({ code, state, error, error_description }, seale
     audit({ user, via: 'sso' }, 'user.role_from_sso', 'user', user.id, { email: user.email, role: 'owner' });
     user.role = 'owner';
   }
-  return { user, next: flow.next || '/' };
+  return { user, next: flow.next || '/', idToken: tok.id_token };
 }

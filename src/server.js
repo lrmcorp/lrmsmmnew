@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { one } from './db.js';
-import { ApiError, err } from './util.js';
+import { ApiError, err, encrypt, decrypt } from './util.js';
 import { checkLogin, startSession, endSession, sessionUser, createUser, userCount, publicUser, revokeAllMachineAccess } from './auth.js';
 import { hashPassword, verifyPassword } from './util.js';
 import { run } from './db.js';
@@ -25,7 +25,7 @@ import { startWorker } from './worker.js';
 import { mockRouter } from './meta/mock.js';
 import { audit } from './services/audit.js';
 import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
-import { hrgEnabled, beginHrg, finishHrg, flowNext, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
+import { hrgEnabled, beginHrg, finishHrg, flowNext, hrgLogoutUrl, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
 import { hrPortal, hrPortalLogoFile, PORTAL_PATH } from './services/portal.js';
 import { keycloakMockRouter } from './services/keycloak-mock.js';
 
@@ -115,12 +115,26 @@ auth.get('/hr-group/start', async (req, res) => {
   res.cookie(HRG_FLOW, flow, hrgCookie);
   res.redirect(302, url);
 });
+// Sign out of LRMsmm and of akun.hrgroup.id, then back to the portal, which
+// opens the HR Group username and password form again.
+const HRG_IDT = 'lrmsmm_hrg_idt';
+auth.get('/hr-group/logout', async (req, res) => {
+  endSession(req, res);
+  let hint = null;
+  try { hint = req.cookies?.[HRG_IDT] ? decrypt(req.cookies[HRG_IDT]) : null; } catch { hint = null; }
+  res.clearCookie(HRG_IDT, { path: '/' });
+  const back = `${config.publicUrl}${PORTAL_PATH}`;
+  try { res.redirect(302, (hrgEnabled() && await hrgLogoutUrl(hint, back)) || PORTAL_PATH); }
+  catch { res.redirect(302, PORTAL_PATH + '?signin_error=' + encodeURIComponent('Signed out of LRMsmm. HR Group sign-out could not be reached.')); }
+});
 app.get(HRG_CALLBACK, async (req, res) => {
   const sealed = req.cookies?.[HRG_FLOW];
   res.clearCookie(HRG_FLOW, { path: '/' });
   try {
-    const { user, next } = await finishHrg(req.query, sealed);
+    const { user, next, idToken } = await finishHrg(req.query, sealed);
     startSession(res, req, user.id);
+    // Kept (encrypted) only so signing out can end the HR Group session too.
+    if (idToken) res.cookie(HRG_IDT, encrypt(idToken), { ...hrgCookie, maxAge: 30 * 864e5 });
     audit({ user, via: 'session' }, 'auth.hr_group_login', 'user', user.id, {});
     res.redirect(302, next);
   } catch (e) {
@@ -195,9 +209,10 @@ app.get(['/', '/index.html'], (_req, res) => {
 const escHtml = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 app.get([PORTAL_PATH, PORTAL_PATH + '/'], (req, res) => {
   // Staff go straight to the HR Group username and password form. The portal
-  // page itself is shown when signed in, after a refused sign-in or a sign-out
-  // (no loop), and while Sign in with HR Group is switched off.
-  if (hrgEnabled() && !sessionUser(req) && req.query.signin_error === undefined && req.query.signed_out === undefined) {
+  // page itself is shown when signed in, after a refused sign-in (no loop) and
+  // while Sign in with HR Group is switched off. Sign-out ends the HR Group
+  // session too, so coming back here asks for the password again.
+  if (hrgEnabled() && !sessionUser(req) && req.query.signin_error === undefined) {
     return res.redirect(302, '/auth/hr-group/start?next=' + encodeURIComponent(PORTAL_PATH));
   }
   const p = hrPortal();
