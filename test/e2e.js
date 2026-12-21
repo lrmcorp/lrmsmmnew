@@ -1215,7 +1215,7 @@ await step('HR Group portal at /hr: own name, logo and colour, sign-in comes bac
   const straight = await fetch(`${B}/hr`, { redirect: 'manual' });
   assert.equal(straight.status, 302);
   assert.equal(straight.headers.get('location'), '/auth/hr-group/start?next=%2Fhr');
-  const html = await fetch(`${B}/hr?signed_out=1`).then((x) => x.text());
+  const html = await fetch(`${B}/hr?signin_error=x`).then((x) => x.text());
   assert.match(html, /<html lang="en" data-portal="hr">/);
   assert.match(html, /<title>HR Group · Social Media<\/title>/);
   assert.match(html, /src="\/app\.js\?v=[0-9a-f]{12}"/, 'same versioned app');
@@ -1235,7 +1235,7 @@ await step('HR Group portal at /hr: own name, logo and colour, sign-in comes bac
   const logo = await fetch(`${B}${saved.json.logo_url}`);
   assert.equal(logo.headers.get('content-type'), 'image/png');
   assert.equal((await sharp(Buffer.from(await logo.arrayBuffer())).metadata()).height, 160, 'logo normalised to 160px high');
-  assert.match(await fetch(`${B}/hr?signed_out=1`).then((x) => x.text()), /<title>HR Group Social · Social Media<\/title>/);
+  assert.match(await fetch(`${B}/hr?signin_error=x`).then((x) => x.text()), /<title>HR Group Social · Social Media<\/title>/);
   assert.equal(one("SELECT COUNT(*) n FROM audit_log WHERE action='portal.update'").n, 1);
   const reset = await http('PUT', '/v1/admin/portal/hr', { body: { reset_logo: true } });
   assert.equal(reset.json.logo_url, '/brand/hr-group-logo.png');
@@ -1255,9 +1255,19 @@ await step('HR Group portal at /hr: own name, logo and colour, sign-in comes bac
   // Signed in, /hr is the portal page (no redirect loop); a refused sign-in shows it too.
   assert.equal((await fetch(`${B}/hr`, { redirect: 'manual', headers: { cookie: staff.cookie } })).status, 200);
   assert.equal((await fetch(`${B}/hr?signin_error=x`, { redirect: 'manual' })).status, 200);
-  assert.match((await viaPortal('old.staff')).location, /^\/hr\?signin_error=/);
   // Staff cannot change the portal.
   assert.equal((await fetch(`${B}/v1/admin/portal/hr`, { method: 'PUT', headers: { cookie: staff.cookie, 'content-type': 'application/json' }, body: '{"color":"#000000"}' })).status, 403);
+  // Signing out from /hr also ends the HR Group session, then returns to /hr.
+  assert.match(staff.cookie, /lrmsmm_hrg_idt=/, 'the id token is kept (encrypted) for sign-out');
+  assert.ok(!/lrmsmm_hrg_idt=eyJ/.test(staff.cookie), 'never a clear-text JWT');
+  const out = await fetch(`${B}/auth/hr-group/logout`, { redirect: 'manual', headers: { cookie: staff.cookie } });
+  const end = new URL(out.headers.get('location'));
+  assert.equal(end.pathname, '/__mock/keycloak/realms/hrgroup/protocol/openid-connect/logout');
+  assert.equal(end.searchParams.get('post_logout_redirect_uri'), `${B}/hr`);
+  assert.equal(end.searchParams.get('client_id'), 'lrmsmm');
+  assert.ok(end.searchParams.get('id_token_hint'), 'HR Group ends the session without a confirmation page');
+  assert.equal((await fetch(`${B}/auth/state`, { headers: { cookie: staff.cookie } }).then((x) => x.json())).user, null, 'LRMsmm session ended');
+  assert.match((await viaPortal('old.staff')).location, /^\/hr\?signin_error=/);
 });
 
 server.close();

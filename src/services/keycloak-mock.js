@@ -21,7 +21,11 @@ export function keycloakMockRouter() {
   r.get(`${base}/.well-known/openid-configuration`, (_req, res) => {
     const iss = keycloakMock.issuer();
     res.json({ issuer: iss, authorization_endpoint: `${iss}/protocol/openid-connect/auth`, token_endpoint: `${iss}/protocol/openid-connect/token`,
-      userinfo_endpoint: `${iss}/protocol/openid-connect/userinfo`, claims_supported: ['sub', 'email', 'name', 'hrd_user_id', 'branch', 'unit'] });
+      userinfo_endpoint: `${iss}/protocol/openid-connect/userinfo`, end_session_endpoint: `${iss}/protocol/openid-connect/logout`, claims_supported: ['sub', 'email', 'name', 'hrd_user_id', 'branch', 'unit'] });
+  });
+  r.get(`${base}/protocol/openid-connect/logout`, (req, res) => {
+    keycloakMock.lastLogout = { client_id: req.query.client_id, id_token_hint: req.query.id_token_hint || null, post_logout_redirect_uri: req.query.post_logout_redirect_uri };
+    res.redirect(String(req.query.post_logout_redirect_uri || '/'));
   });
   r.get(`${base}/protocol/openid-connect/auth`, (req, res) => {
     const who = PEOPLE[req.query.login_hint];
