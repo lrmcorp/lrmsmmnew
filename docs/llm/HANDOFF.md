@@ -222,6 +222,14 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **Real HR Group claims (2026-12-21).** admin.hrgroup.id confirmed: scope
+  `openid profile email hrgroup-org`; claims `hrd_user_id, hrd_role, all_brands,
+  brand_codes, brand_names, primary_brand, unit_codes, unit_names, primary_unit,
+  groups`. Defaults now request `hrgroup-org` (`HRG_SCOPE` overrides) and read
+  brand = `primary_brand` (+ `brand_names`; a code is mapped to its name through
+  `brand_codes`), branch = `primary_unit`. Saved old placeholder claim names
+  (`branch`, `unit`) fall back to the new defaults. Discovery lists `hrgroup-org`;
+  a real sign-in has not been observed, so the claim value formats are assumed.
 - **One brand per staff; superadmin is Owner (2026-12-18).** Owner request: only
   the superadmin holds several brands. `brandAccountIds` uses only the first unit
   HR Group sends; Owners see every account anyway. A verified HR Group sign-in by

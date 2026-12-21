@@ -18,7 +18,12 @@ import { audit } from './audit.js';
 const SECRET = 'hrg-sso:secret', CLAIMS = 'hrg-sso:claims';
 export const CALLBACK_PATH = '/api/v1/auth/hr-group/callback';
 export const FLOW_COOKIE = 'lrmsmm_hrg_flow';
-const DEFAULT_CLAIMS = { hrd_id: 'hrd_user_id', branch: 'branch', unit: 'unit', role: 'hrd_role' };
+// Claim names of the admin.hrgroup.id "hrgroup-org" scope: brand = Daily Dose /
+// Limitless / Sunrise Padel (LRMsmm brand access and reply signature), unit =
+// the branch (cabang).
+const DEFAULT_CLAIMS = { hrd_id: 'hrd_user_id', branch: 'primary_unit', unit: 'primary_brand', role: 'hrd_role' };
+const OLD_DEFAULTS = { branch: 'branch', unit: 'unit' };
+const SCOPE = () => String(process.env.HRG_SCOPE || 'openid email profile hrgroup-org').trim();
 
 function env() {
   const mockIssuer = config.mock ? `${config.publicUrl}/__mock/keycloak/realms/hrgroup` : '';
@@ -36,7 +41,12 @@ function secret() {
   return process.env.HRG_CLIENT_SECRET || (config.mock ? 'mock-keycloak-secret' : '');
 }
 function claimNames() {
-  try { return { ...DEFAULT_CLAIMS, ...JSON.parse(kvGet(CLAIMS) || '{}') }; } catch { return { ...DEFAULT_CLAIMS }; }
+  let saved = {};
+  try { saved = JSON.parse(kvGet(CLAIMS) || '{}'); } catch { saved = {}; }
+  // Names saved before the HR Group claims were known were only the old
+  // placeholders; they follow the new defaults instead of hiding them.
+  for (const [k, v] of Object.entries(OLD_DEFAULTS)) if (saved[k] === v) delete saved[k];
+  return { ...DEFAULT_CLAIMS, ...saved };
 }
 
 export function hrgInfo() {
@@ -90,7 +100,7 @@ export async function beginHrg(next = '/') {
   const state = b64url(crypto.randomBytes(24)), nonce = b64url(crypto.randomBytes(24)), verifier = b64url(crypto.randomBytes(48));
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   const u = new URL(d.authorization_endpoint);
-  for (const [k, v] of Object.entries({ response_type: 'code', client_id: e.clientId, redirect_uri: e.redirectUri, scope: 'openid email profile',
+  for (const [k, v] of Object.entries({ response_type: 'code', client_id: e.clientId, redirect_uri: e.redirectUri, scope: SCOPE(),
     state, nonce, code_challenge: challenge, code_challenge_method: 'S256' })) u.searchParams.set(k, v);
   const safeNext = /^\/(?!\/)[^\s]*$/.test(String(next)) ? String(next) : '/';
   return { url: u.toString(), flow: encrypt(JSON.stringify({ state, nonce, verifier, next: safeNext, at: Date.now() })) };
@@ -136,7 +146,17 @@ export async function finishHrg({ code, state, error, error_description }, seale
   const c = { ...id, ...info }, names = claimNames();
   if (!c.email || c.email_verified === false) throw err(403, 'hrg_no_email', 'Your HR Group account has no verified email. Contact HR.');
   const hrdId = pick(c, names.hrd_id);
-  const branch = pick(c, names.branch), unit = pick(c, names.unit);
+  const branch = pick(c, names.branch);
+  // Primary brand first (staff hold one brand), then every brand name HR Group
+  // lists; codes are only a fallback when no name is sent.
+  const brandNames = [c.brand_names].flat().filter((x) => x != null && x !== '');
+  let unit = pick(c, names.unit);
+  if (unit != null && typeof unit !== 'object' && brandNames.length && !brandNames.map(String).includes(String(unit))) {
+    // primary_brand may be a code: put the matching name first when codes line up.
+    const i = [c.brand_codes].flat().map(String).indexOf(String(unit));
+    if (i >= 0 && brandNames[i]) unit = brandNames[i];
+  }
+  const unitList = [unit, ...brandNames].filter((x) => x != null && x !== '');
   const user = linkHrdUser({
     id: hrdId != null && String(hrdId).trim() !== '' ? String(hrdId) : null,
     email: c.email,
@@ -144,7 +164,7 @@ export async function finishHrg({ code, state, error, error_description }, seale
     role: pick(c, names.role),
     branch: typeof branch === 'object' && branch ? branch : { name: branch },
     unit: typeof unit === 'object' && unit && !Array.isArray(unit) ? unit.name : (Array.isArray(unit) ? null : unit),
-    units: unit,
+    units: unitList,
     active: c.active,
   });
   // Owner from HR Group: the LRMsmm role "owner" in the configured role claim or

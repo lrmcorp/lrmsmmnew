@@ -1158,9 +1158,8 @@ await step('Brand access: HR Group unit opens the brand accounts, follows unit c
   assert.deepEqual(member.units, ['Limitless']);
   assert.deepEqual(member.brand_account_ids, [lim.id]);
   // The unit changes in HR Group (list format): access follows on the next sign-in.
-  const was = keycloakMock.people['lim.staff'].unit;
-  keycloakMock.people['lim.staff'].unit = ['Daily Dose'];
-  keycloakMock.people['lim.staff'].branch = 'Head Office';
+  const was = { ...keycloakMock.people['lim.staff'] };
+  Object.assign(keycloakMock.people['lim.staff'], { primary_brand: 'Daily Dose', brand_names: ['Daily Dose'], primary_unit: 'Head Office' });
   cookie = await signIn('lim.staff');
   assert.deepEqual(await mine(cookie), [dd.id]);
   // Owner exceptions: exclude the brand account, grant another one by hand.
@@ -1176,8 +1175,7 @@ await step('Brand access: HR Group unit opens the brand accounts, follows unit c
   // Only the superadmin holds several brands, as an Owner; staff keep one brand.
   await signIn('super.admin');
   assert.equal(one("SELECT role FROM users WHERE email='superadmin@hrgroup.id'").role, 'owner', 'superadmin becomes Owner');
-  keycloakMock.people['lim.staff'].unit = ['Limitless', 'Daily Dose'];
-  keycloakMock.people['lim.staff'].branch = 'Head Office';
+  Object.assign(keycloakMock.people['lim.staff'], { primary_brand: 'Limitless', brand_names: ['Limitless', 'Daily Dose'] });
   run("DELETE FROM user_accounts WHERE user_id=?", lia); run("DELETE FROM user_account_denies WHERE user_id=?", lia);
   assert.deepEqual(await mine(await signIn('lim.staff')), [lim.id], 'staff with several units get only the first brand');
   // Server script: promote an existing member to Owner; unknown emails change nothing.
@@ -1189,7 +1187,12 @@ await step('Brand access: HR Group unit opens the brand accounts, follows unit c
   run("UPDATE users SET role='chat_admin' WHERE email='lim.staff@hrgroup.id'");
   // Clean up for later steps.
   await http('PATCH', `/v1/users/${lia}`, { body: { excluded_account_ids: [], account_ids: [] } });
-  keycloakMock.people['lim.staff'].unit = was; keycloakMock.people['lim.staff'].branch = 'Limitless BSD';
+  keycloakMock.people['lim.staff'] = was;
+  // The HR Group org scope is requested, and a primary brand sent as a code maps to its name.
+  const start = await fetch(`${B}/auth/hr-group/start`, { redirect: 'manual' });
+  assert.ok(new URL(start.headers.get('location')).searchParams.get('scope').split(' ').includes('hrgroup-org'));
+  await signIn('dewi.dd');
+  assert.deepEqual(JSON.parse(one("SELECT hrd_units FROM users WHERE email='dewi@hrgroup.id'").hrd_units), ['Daily Dose']);
   await http('PUT', `/v1/accounts/${dd.id}/brand`, { body: { brand: null } });
   await http('PUT', `/v1/accounts/${lim.id}/brand`, { body: { brand: null } });
 });
