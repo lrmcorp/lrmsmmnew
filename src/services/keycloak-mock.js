@@ -5,10 +5,10 @@ import express from 'express';
 import { config } from '../config.js';
 
 const PEOPLE = {
-  'dewi.dd': { sub: 'kc-dewi', email: 'dewi@hrgroup.id', email_verified: true, name: 'Dewi Pratiwi', hrd_user_id: 101, branch: 'Daily Dose Kemang', unit: 'Daily Dose' },
-  'lim.staff': { sub: 'kc-lim', email: 'lim.staff@hrgroup.id', email_verified: true, name: 'Lia Mahendra', hrd_user_id: 201, branch: 'Limitless BSD', unit: 'Limitless' },
+  'dewi.dd': { sub: 'kc-dewi', email: 'dewi@hrgroup.id', email_verified: true, name: 'Dewi Pratiwi', hrd_user_id: 101, primary_unit: 'Daily Dose Kemang', primary_brand: 'DD', brand_codes: ['DD'], brand_names: ['Daily Dose'] },
+  'lim.staff': { sub: 'kc-lim', email: 'lim.staff@hrgroup.id', email_verified: true, name: 'Lia Mahendra', hrd_user_id: 201, primary_unit: 'Limitless BSD', primary_brand: 'Limitless', brand_names: ['Limitless'] },
   'boss.hq': { sub: 'kc-boss', email: 'boss@hrgroup.id', email_verified: true, name: 'Head Office', hrd_user_id: 301, resource_access: { lrmsmm: { roles: ['owner'] } } },
-  'super.admin': { sub: 'kc-super', email: 'superadmin@hrgroup.id', email_verified: true, name: 'Super Admin', unit: ['Daily Dose', 'Limitless'] },
+  'super.admin': { sub: 'kc-super', email: 'superadmin@hrgroup.id', email_verified: true, name: 'Super Admin', all_brands: true, brand_names: ['Daily Dose', 'Limitless', 'Sunrise Padel'] },
   'old.staff': { sub: 'kc-old', email: 'old@hrgroup.id', email_verified: true, name: 'Old Staff', hrd_user_id: 103, active: false },
 };
 export const keycloakMock = { people: PEOPLE, codes: new Map(), lastToken: null, issuer: () => `${config.publicUrl}/__mock/keycloak/realms/hrgroup`, aud: 'lrmsmm' };
