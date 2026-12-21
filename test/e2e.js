@@ -1118,8 +1118,13 @@ await step('Sign in with HR Group (Keycloak): code flow with PKCE, linked by HRD
   assert.match(old.location, /^\/\?signin_error=/);
   assert.match(decodeURIComponent(old.location), /inactive/);
   // A callback without the flow cookie (other browser, replay) is refused.
+  // It starts once more on its own (the person is usually still signed in at
+  // akun.hrgroup.id); a second failure shows the message instead of looping.
   const replay = await fetch(`${B}/api/v1/auth/hr-group/callback?code=x&state=y`, { redirect: 'manual' });
-  assert.match(decodeURIComponent(replay.headers.get('location')), /expired or was opened in another browser/);
+  assert.equal(replay.headers.get('location'), '/auth/hr-group/start?next=%2F');
+  assert.match(replay.headers.get('set-cookie'), /lrmsmm_hrg_retry=1/);
+  const again = await fetch(`${B}/api/v1/auth/hr-group/callback?code=x&state=y`, { redirect: 'manual', headers: { cookie: 'lrmsmm_hrg_retry=1' } });
+  assert.match(decodeURIComponent(again.headers.get('location')), /^\/\?signin_error=.*expired or was opened in another browser/);
   // Owner settings: secret saved encrypted, claim names validated, Admins cannot open it.
   assert.equal((await http('PUT', '/v1/admin/hr-group', { body: { claims: { hrd_id: 'bad claim!' } } })).status, 400);
   const saved = await http('PUT', '/v1/admin/hr-group', { body: { client_secret: 'mock-keycloak-secret' } });
@@ -1250,6 +1255,23 @@ await step('HR Group portal at /hr: own name, logo and colour, sign-in comes bac
     keep(r);
     return { location: r.headers.get('location'), cookie: Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ') };
   };
+  // Two sign-ins started side by side (second tab, reload) each keep their own flow.
+  {
+    const start = () => fetch(`${B}/auth/hr-group/start?next=%2Fhr`, { redirect: 'manual' });
+    const [a, b] = [await start(), await start()];
+    const ck = (r) => r.headers.get('set-cookie').split(';')[0];
+    assert.notEqual(ck(a).split('=')[0], ck(b).split('=')[0], 'one cookie per attempt');
+    const finish = async (r) => {
+      const auth = new URL(r.headers.get('location')); auth.searchParams.set('login_hint', 'lim.staff');
+      const cb = (await fetch(auth, { redirect: 'manual' })).headers.get('location');
+      return (await fetch(cb, { redirect: 'manual', headers: { cookie: `${ck(a)}; ${ck(b)}` } })).headers.get('location');
+    };
+    assert.equal(await finish(a), '/hr', 'the first attempt still completes after a second one started');
+    assert.equal(await finish(b), '/hr');
+  }
+  // A lost flow from the portal retries back into /hr.
+  const lost = await fetch(`${B}/api/v1/auth/hr-group/callback?code=x&state=z`, { redirect: 'manual', headers: { cookie: 'lrmsmm_portal=hr' } });
+  assert.equal(lost.headers.get('location'), '/auth/hr-group/start?next=%2Fhr');
   const staff = await viaPortal('lim.staff');
   assert.equal(staff.location, '/hr#/messages');
   // Signed in, /hr is the portal page (no redirect loop); a refused sign-in shows it too.

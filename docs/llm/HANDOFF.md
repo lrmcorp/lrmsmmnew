@@ -238,7 +238,11 @@ anything else; the summary line alone is useless for diagnosis.
   `/auth/hr-group/logout`: it ends the LRMsmm session and the akun.hrgroup.id
   session (end_session with `id_token_hint` from the encrypted `lrmsmm_hrg_idt`
   cookie and `post_logout_redirect_uri=<PUBLIC_URL>/hr`, which Keycloak accepts),
-  so the next visit asks for the password again. Tested in e2e and a local browser run; not yet seen with a
+  so the next visit asks for the password again. Each sign-in attempt has its own flow cookie
+  (`lrmsmm_hrg_flow_<state prefix>`, 30 minutes), so a second tab or a reload
+  cannot invalidate one in progress; a lost flow (`hrg_state`) restarts once on
+  its own (`lrmsmm_hrg_retry` guards the loop) and lands on `/hr` when the
+  browser has the `lrmsmm_portal` cookie. Tested in e2e and a local browser run; not yet seen with a
   real HR Group account.
 - **Admins open Messages (2026-12-21, #87).** The draft-count request on every
   page load is closed to chat_admin and failed the first screen; Admins skip it.

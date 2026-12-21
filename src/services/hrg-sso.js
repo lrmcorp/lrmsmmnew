@@ -135,7 +135,7 @@ export async function finishHrg({ code, state, error, error_description }, seale
   if (error) throw err(401, 'hrg_denied', `HR Group sign-in was cancelled or refused (${String(error_description || error).slice(0, 200)}).`);
   let flow;
   try { flow = JSON.parse(decrypt(String(sealedFlow || ''))); } catch { flow = null; }
-  if (!flow || !state || flow.state !== state || Date.now() - flow.at > 10 * 60_000) throw err(400, 'hrg_state', 'The sign-in link expired or was opened in another browser. Press Sign in with HR Group again.');
+  if (!flow || !state || flow.state !== state || Date.now() - flow.at > 30 * 60_000) throw err(400, 'hrg_state', 'The sign-in link expired or was opened in another browser. Press Sign in with HR Group again.');
   const e = env(), d = await discover();
   let r;
   try {
