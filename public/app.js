@@ -321,6 +321,13 @@ const state = {
 const isOwner = () => state.user?.role === 'owner';
 // Admin (chat_admin): replies to messages and comments, and Story reposts only.
 const isChatAdmin = () => state.user?.role === 'chat_admin';
+// Content drafts are closed to Admins, so their badge stays empty instead of
+// failing every page load.
+async function draftCount() {
+  if (isChatAdmin()) return 0;
+  const [plans, runs] = await Promise.all([api('GET', '/v1/generator/plans'), api('GET', '/v1/generator/runs')]);
+  return groupSessions(plans.data, runs.data, readSessionGroups(state.user.id)).filter(s => ['action', 'plan'].includes(sessionState(s))).length;
+}
 const CHAT_ADMIN_PATHS = /^\/(messages|inbox|stories)(\/|$)/;
 const ui = createUI({
   h,
@@ -442,7 +449,7 @@ async function openMenuSearch() {
     ic,
     label
   })))];
-  const plans = await api('GET', '/v1/generator/plans').then(r => r.data).catch(() => []);
+  const plans = isChatAdmin() ? [] : await api('GET', '/v1/generator/plans').then(r => r.data).catch(() => []);
   items.push(...state.accounts.map(a => ({
     group: t('nav.accounts'),
     path: '/accounts/' + a.id + '?tab=brand',
@@ -772,8 +779,7 @@ const live = {
   async refresh() {
     try {
       state.stats = await api('GET', '/v1/stats');
-      const [plans, runs] = await Promise.all([api('GET', '/v1/generator/plans'), api('GET', '/v1/generator/runs')]);
-      state.draftCount = groupSessions(plans.data, runs.data,readSessionGroups(state.user.id)).filter(s => ['action', 'plan'].includes(sessionState(s))).length;
+      state.draftCount = await draftCount();
     } catch {
       return;
     }
@@ -5569,8 +5575,7 @@ async function route() {
       await loadAccounts();
       if (nav !== navSeq) return;
       state.stats = await api('GET', '/v1/stats');
-      const [plans, runs] = await Promise.all([api('GET', '/v1/generator/plans'), api('GET', '/v1/generator/runs')]);
-      state.draftCount = groupSessions(plans.data, runs.data,readSessionGroups(state.user.id)).filter(s => ['action', 'plan'].includes(sessionState(s))).length;
+      state.draftCount = await draftCount();
       state.lastOverdue = 0;
     }
     if (!isOwner() && /^\/(accounts|media|developer|team|admin)(?:\/|$)/.test(path) && !/^\/accounts\/[^/]+$/.test(path)) {
