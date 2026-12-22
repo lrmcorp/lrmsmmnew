@@ -2599,7 +2599,7 @@ async function pageContentDrafts() {
 // Reply Audit (Owner): who replied to which customer and how fast.
 async function pageStories() {
   const accounts = await loadAccounts();
-  return shell('/stories', h('div', {}, pagehead('Story reposts', 'Repost customer Stories that mention your accounts, or share a live Story to your other accounts.'), storiesPage({ h, api, errMsg, accounts, modal, toast })));
+  return shell('/stories', h('div', {}, pagehead('Story reposts', 'Repost customer Stories that mention your accounts, on the account they mention.'), storiesPage({ h, api, errMsg, accounts, modal, toast })));
 }
 async function pageReplyAudit() {
   if (!isOwner()) return shell('/reply-audit', h('div', {}, h('p', {}, 'This page is available to Owners.')));

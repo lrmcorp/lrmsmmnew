@@ -385,10 +385,12 @@ anything else; the summary line alone is useless for diagnosis.
   - Reposts live in `src/services/stories.js` and on the `/stories` page:
     - Customer Story mentions come from the DM `story` field, stored as
       `story_mention` attachments. They are offered for 24 hours.
-    - An account's own live Stories come from `GET /{ig-user-id}/stories`.
     - `POST /v1/stories/repost` looks the file up on the server; it never
       accepts a client URL. It downloads the file and publishes it now as a
-      Story to the chosen accounts, and is idempotent per `request_id`.
+      Story to the mentioned account only (owner rule, 2026-12-22): any other
+      account in `account_ids` returns 400 `repost_other_account`. Sharing an
+      account's own live Stories to other accounts (`/v1/stories/live`) was
+      removed. Idempotent per `request_id`.
   - Tested with the Graph mock. Real Story mentions and the Stories edge have
     not been seen live; Instagram's CDN links may expire before download, which
     returns `story_download_failed`.

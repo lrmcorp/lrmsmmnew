@@ -1,12 +1,11 @@
-// Instagram Story reposts. Two sources, both looked up on the server so a
-// reposted image always comes from Instagram itself, never an arbitrary URL:
-//   - a customer's Story that mentions one of our accounts (arrives as a DM), and
-//   - one of our own accounts' live Stories (repost it to a sister account).
-// Instagram's CDN links expire with the Story, so mentions older than 24 hours
-// are not offered.
+// Instagram Story reposts: a customer's Story that mentions one of our
+// accounts (it arrives as a DM) is reposted to that same account only, never
+// to another account. The file is looked up on the server, so a repost always
+// comes from Instagram itself, never an arbitrary URL. Instagram's CDN links
+// expire with the Story, so mentions older than 24 hours are not offered.
 import { all, one } from '../db.js';
 import { err, parseJSON } from '../util.js';
-import { clients, tokenOf, getAccount } from './accounts.js';
+import { getAccount } from './accounts.js';
 import { assertAccount, scopeSql } from './scope.js';
 import { createPost } from './posts.js';
 import * as media from './media.js';
@@ -28,13 +27,6 @@ export function listMentions(user, { account_id } = {}) {
   })));
 }
 
-export async function listOwnStories(user, accountId) {
-  assertAccount(user, accountId);
-  const acc = getAccount(accountId);
-  if (acc.platform !== 'instagram') throw err(400, 'validation_failed', 'Stories are only available for Instagram accounts.');
-  return (await clients.instagram.listStories(acc.platform_user_id, tokenOf(acc))).map((s) => ({ ...s, source: { type: 'own', account_id: accountId, story_id: s.id } }));
-}
-
 async function sourceUrl(user, source) {
   if (source?.type === 'mention') {
     const m = one(`SELECT m.attachments, m.sent_at, c.account_id FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=?`, String(source.message_id || ''));
@@ -45,30 +37,23 @@ async function sourceUrl(user, source) {
     if (!a?.url) throw err(404, 'not_found', 'Story mention not found.');
     return { url: a.url, from: m.account_id };
   }
-  if (source?.type === 'own') {
-    const s = (await listOwnStories(user, String(source.account_id || ''))).find((x) => x.id === String(source.story_id));
-    if (!s?.media_url) throw err(410, 'story_expired', 'This Story is no longer live on Instagram.');
-    return { url: s.media_url, from: source.account_id };
-  }
-  throw err(400, 'validation_failed', 'source must be a Story mention or one of your own Stories.');
+  throw err(400, 'validation_failed', 'source must be a customer Story mention.');
 }
 
-/** Repost a Story to one or more Instagram accounts, published now. */
+/** Repost a customer's Story mention to the account it mentions, published now. */
 export async function repostStory(user, body = {}) {
-  const ids = Array.isArray(body.account_ids) ? [...new Set(body.account_ids.map(String))] : [];
-  if (!ids.length || ids.length > 20) throw err(400, 'validation_failed', 'Choose 1–20 Instagram accounts to repost to.');
   if (typeof body.request_id !== 'string' || !body.request_id || body.request_id.length > 100) throw err(400, 'validation_failed', 'request_id is required.');
-  for (const aid of ids) {
-    assertAccount(user, aid);
-    if (getAccount(aid).platform !== 'instagram') throw err(400, 'validation_failed', 'Stories can only be reposted to Instagram accounts.');
-  }
   const replay = one('SELECT id FROM posts WHERE created_by=? AND idempotency_key=?', user.id, 'story-repost-' + body.request_id);
   if (replay) return { post_id: replay.id, replayed: true };
-  const { url } = await sourceUrl(user, body.source);
+  const { url, from } = await sourceUrl(user, body.source);
+  // The target is always the mentioned account; any other account is refused.
+  const asked = Array.isArray(body.account_ids) ? [...new Set(body.account_ids.map(String))] : [];
+  if (asked.some((id) => id !== from)) throw err(400, 'repost_other_account', "A customer's Story can only be reposted to the account it mentions.");
+  if (getAccount(from).platform !== 'instagram') throw err(400, 'validation_failed', 'Stories can only be reposted to Instagram accounts.');
   let m;
   try { m = await media.fromUrl(user.id, url, { in_library: false, original_name: 'story-repost' }); }
   catch (e) { throw err(502, 'story_download_failed', `Instagram did not hand over the Story file (${e.message}). It may have expired; ask the customer to share it again.`); }
-  const { post } = createPost(user, { content: '', media_ids: [m.id], targets: ids.map((account_id) => ({ account_id, options: { format: 'story' } })) },
+  const { post } = createPost(user, { content: '', media_ids: [m.id], targets: [{ account_id: from, options: { format: 'story' } }] },
     { source: 'dashboard', idempotencyKey: 'story-repost-' + body.request_id });
-  return { post_id: post.id, replayed: false, media: media.publicMedia(m) };
+  return { post_id: post.id, account_id: from, replayed: false, media: media.publicMedia(m) };
 }
