@@ -25,8 +25,8 @@ import { startWorker } from './worker.js';
 import { mockRouter } from './meta/mock.js';
 import { audit } from './services/audit.js';
 import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
-import { hrgEnabled, beginHrg, finishHrg, flowNext, hrgLogoutUrl, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
-import { hrPortal, hrPortalLogoFile, PORTAL_PATH } from './services/portal.js';
+import { hrgEnabled, beginHrg, finishHrg, flowNext, flowHost, hrgLogoutUrl, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
+import { hrPortal, hrPortalLogoFile, PORTAL_PATH, isPortalHost } from './services/portal.js';
 import { keycloakMockRouter } from './services/keycloak-mock.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -116,8 +116,22 @@ const flowCookieName = (state) => `${HRG_FLOW}_${String(state || '').replace(/[^
 const HRG_RETRY = 'lrmsmm_hrg_retry';
 // Remembers that this browser uses the /hr portal, for errors whose flow is lost.
 const PORTAL_COOKIE = 'lrmsmm_portal';
+// A portal host such as sm.hrgroup.id is the same app under another name.
+// Keycloak only returns to this app's own address, so a sign-in that starts
+// there runs on the main address and hands the session back (one-time link).
+const MAIN_HOST = (() => { try { return new URL(config.publicUrl).hostname.toLowerCase(); } catch { return ''; } })();
+const onPortalHost = (req) => isPortalHost(req.hostname) && String(req.hostname).toLowerCase() !== MAIN_HOST;
+const portalOrigin = (host) => `https://${host}`;
+const portalCookie = () => ({ sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 365 * 864e5 });
+const handoffSeen = new Map();
 auth.get('/hr-group/start', async (req, res) => {
-  const { url, flow } = await beginHrg(req.query.next);
+  if (onPortalHost(req)) {
+    res.cookie(PORTAL_COOKIE, 'hr', portalCookie());
+    const q = new URLSearchParams({ next: /^\/(?!\/)/.test(String(req.query.next || '')) ? String(req.query.next) : '/', portal: req.hostname });
+    return res.redirect(302, `${config.publicUrl}/auth/hr-group/start?${q}`);
+  }
+  const host = isPortalHost(req.query.portal) ? String(req.query.portal).toLowerCase() : null;
+  const { url, flow } = await beginHrg(req.query.next, host);
   res.cookie(flowCookieName(new URL(url).searchParams.get('state')), flow, hrgCookie);
   res.redirect(302, url);
 });
@@ -129,9 +143,31 @@ auth.get('/hr-group/logout', async (req, res) => {
   let hint = null;
   try { hint = req.cookies?.[HRG_IDT] ? decrypt(req.cookies[HRG_IDT]) : null; } catch { hint = null; }
   res.clearCookie(HRG_IDT, { path: '/' });
-  const back = `${config.publicUrl}${PORTAL_PATH}`;
-  try { res.redirect(302, (hrgEnabled() && await hrgLogoutUrl(hint, back)) || PORTAL_PATH); }
-  catch { res.redirect(302, PORTAL_PATH + '?signin_error=' + encodeURIComponent('Signed out of LRMsmm. HR Group sign-out could not be reached.')); }
+  const back = onPortalHost(req)
+    ? `${config.publicUrl}/auth/hr-group/portal-return?h=${encodeURIComponent(req.hostname)}`
+    : `${config.publicUrl}${PORTAL_PATH}`;
+  try { res.redirect(302, (hrgEnabled() && await hrgLogoutUrl(hint, back)) || (onPortalHost(req) ? '/' : PORTAL_PATH)); }
+  catch { res.redirect(302, (onPortalHost(req) ? '/' : PORTAL_PATH) + '?signin_error=' + encodeURIComponent('Signed out of LRMsmm. HR Group sign-out could not be reached.')); }
+});
+// After HR Group sign-out: back to the portal host the person came from.
+auth.get('/hr-group/portal-return', (req, res) => {
+  res.redirect(302, isPortalHost(req.query.h) ? portalOrigin(String(req.query.h).toLowerCase()) + '/' : PORTAL_PATH);
+});
+// One-time session hand-over to a portal host, valid two minutes.
+auth.get('/hr-group/handoff', (req, res) => {
+  let t = null;
+  try { t = JSON.parse(decrypt(String(req.query.t || ''))); } catch { t = null; }
+  const now = Date.now();
+  for (const [k, exp] of handoffSeen) if (exp < now) handoffSeen.delete(k);
+  const user = t && t.k === 'hrg_handoff' && t.exp > now && !handoffSeen.has(t.n)
+    && String(t.host || '').toLowerCase() === String(req.hostname).toLowerCase()
+    ? one('SELECT * FROM users WHERE id=?', t.uid) : null;
+  if (!user) return res.redirect(302, '/?signin_error=' + encodeURIComponent('The sign-in link expired. Sign in again.'));
+  handoffSeen.set(t.n, t.exp);
+  startSession(res, req, user.id);
+  if (t.idt) res.cookie(HRG_IDT, encrypt(t.idt), { ...hrgCookie, maxAge: 30 * 864e5 });
+  res.cookie(PORTAL_COOKIE, 'hr', portalCookie());
+  res.redirect(302, /^\/(?!\/)/.test(String(t.next || '')) ? t.next : '/');
 });
 app.get(HRG_CALLBACK, async (req, res) => {
   const name = flowCookieName(req.query.state);
@@ -139,7 +175,14 @@ app.get(HRG_CALLBACK, async (req, res) => {
   res.clearCookie(name, { path: '/' });
   res.clearCookie(HRG_FLOW, { path: '/' });
   try {
-    const { user, next, idToken } = await finishHrg(req.query, sealed);
+    const { user, next, host, idToken } = await finishHrg(req.query, sealed);
+    if (host && isPortalHost(host)) {
+      audit({ user, via: 'session' }, 'auth.hr_group_login', 'user', user.id, { host });
+      res.clearCookie(HRG_RETRY, { path: '/' });
+      const t = encrypt(JSON.stringify({ k: 'hrg_handoff', uid: user.id, host, next, idt: idToken || null,
+        n: crypto.randomBytes(16).toString('hex'), exp: Date.now() + 2 * 60_000 }));
+      return res.redirect(302, `${portalOrigin(host)}/auth/hr-group/handoff?t=${encodeURIComponent(t)}`);
+    }
     startSession(res, req, user.id);
     // Kept (encrypted) only so signing out can end the HR Group session too.
     if (idToken) res.cookie(HRG_IDT, encrypt(idToken), { ...hrgCookie, maxAge: 30 * 864e5 });
@@ -148,6 +191,11 @@ app.get(HRG_CALLBACK, async (req, res) => {
     res.redirect(302, next);
   } catch (e) {
     console.warn('[hr-group] sign-in failed:', e.code || e.message);
+    const fHost = sealed ? flowHost(sealed) : null;
+    if (fHost && isPortalHost(fHost)) {
+      res.clearCookie(HRG_RETRY, { path: '/' });
+      return res.redirect(302, `${portalOrigin(fHost)}/?signin_error=` + encodeURIComponent(e.message || 'HR Group sign-in failed.'));
+    }
     const home = (sealed ? flowNext(sealed).startsWith(PORTAL_PATH) : Boolean(req.cookies?.[PORTAL_COOKIE])) ? PORTAL_PATH : '/';
     // A lost or stale flow (expired, other tab, other browser) starts once more:
     // the person is already signed in at akun.hrgroup.id, so it completes at once.
@@ -217,20 +265,24 @@ function versionedShell() {
   shell = html;
   return shell;
 }
-app.get(['/', '/index.html'], (_req, res) => {
+app.get(['/', '/index.html'], (req, res, next) => {
+  if (onPortalHost(req)) return next('route');
   res.set('Cache-Control', 'no-cache, must-revalidate');
   res.type('html').send(versionedShell());
 });
 // The HR Group portal is the same app with HR Group's name, logo and colour.
 const escHtml = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-app.get([PORTAL_PATH, PORTAL_PATH + '/'], (req, res) => {
+app.get([PORTAL_PATH, PORTAL_PATH + '/', '/', '/index.html'], (req, res) => {
+  // On a portal host (sm.hrgroup.id) the portal lives at the root; /hr goes there.
+  const home = onPortalHost(req) ? '/' : PORTAL_PATH;
+  if (onPortalHost(req) && req.path !== '/' && req.path !== '/index.html') return res.redirect(302, '/');
   // Staff go straight to the HR Group username and password form. The portal
   // page itself is shown when signed in, after a refused sign-in (no loop) and
   // while Sign in with HR Group is switched off. Sign-out ends the HR Group
   // session too, so coming back here asks for the password again.
   if (hrgEnabled() && !sessionUser(req) && req.query.signin_error === undefined) {
-    res.cookie(PORTAL_COOKIE, 'hr', { sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 365 * 864e5 });
-    return res.redirect(302, '/auth/hr-group/start?next=' + encodeURIComponent(PORTAL_PATH));
+    res.cookie(PORTAL_COOKIE, 'hr', portalCookie());
+    return res.redirect(302, '/auth/hr-group/start?next=' + encodeURIComponent(home));
   }
   const p = hrPortal();
   res.cookie(PORTAL_COOKIE, 'hr', { sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 365 * 864e5 });

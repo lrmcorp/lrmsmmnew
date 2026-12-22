@@ -222,6 +222,15 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **HR Group portal on its own host (2026-12-22).** `HR_PORTAL_HOSTS` (default
+  `sm.hrgroup.id`) serves the portal at `/` on that host (`/hr` redirects to `/`).
+  Keycloak only accepts redirect/post-logout URIs on lrmsosmed.playgo.id (checked:
+  sm.hrgroup.id callback and logout return 400), so sign-in started there runs on
+  the main address with `portal=<host>` in the flow and returns through a one-time,
+  host-bound, 2-minute `/auth/hr-group/handoff` link that sets the session on the
+  portal host. Sign-out returns via `/auth/hr-group/portal-return?h=<host>` (only
+  listed hosts). Tested with X-Forwarded-Host in e2e; how sm.hrgroup.id reaches the
+  VPS (DNS/Cloudflare/proxy) was not visible from the session.
 - **HR Group portal at /hr (2026-12-21).** Same app and server: `/hr` serves the
   versioned shell with `data-portal="hr"`, HR Group title and icon; the client
   swaps the logo (sign-in page and sidebar), the brand colour and the sign-in

@@ -13,6 +13,12 @@ import { err } from '../util.js';
 const KEY = 'portal:hr';
 export const PORTAL_PATH = '/hr';
 const DEFAULTS = { name: 'HR Group', color: '#1e293b', show_lrm: false };
+// Hosts that always show the HR Group portal at their root, e.g. sm.hrgroup.id
+// pointed at this server. Comma-separated; HR_PORTAL_HOSTS= (empty) turns it off.
+export function portalHosts() {
+  return String(process.env.HR_PORTAL_HOSTS ?? 'sm.hrgroup.id').split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
+}
+export const isPortalHost = (host) => Boolean(host) && portalHosts().includes(String(host).toLowerCase());
 const LOGO_FILE = () => path.join(config.dataDir, 'portal-hr-logo.png');
 const MAX_LOGO = 1024 * 1024;
 

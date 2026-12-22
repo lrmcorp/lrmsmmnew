@@ -901,7 +901,7 @@ function authPage(mode, st = {}) {
   const ssoNext = next && /^\/(?!\/)/.test(next) ? next : '';
   const ssoButton = h('a', {
     class: portal ? 'btn primary hr-group-signin' : 'btn hr-group-signin',
-    href: '/auth/hr-group/start' + (portal ? '?next=' + encodeURIComponent('/hr' + (ssoNext ? '#' + ssoNext : '')) : ssoNext ? '?next=' + encodeURIComponent(ssoNext) : '')
+    href: '/auth/hr-group/start' + (portal ? '?next=' + encodeURIComponent((location.pathname.startsWith('/hr') ? '/hr' : '/') + (ssoNext ? '#' + ssoNext : '')) : ssoNext ? '?next=' + encodeURIComponent(ssoNext) : '')
   }, icon('users'), 'Sign in with HR Group');
   const form = h('form', {
     class: 'auth-card',
