@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { one } from './db.js';
+import { one, kvGet } from './db.js';
 import { ApiError, err, encrypt, decrypt } from './util.js';
 import { checkLogin, startSession, endSession, sessionUser, createUser, userCount, publicUser, revokeAllMachineAccess } from './auth.js';
 import { hashPassword, verifyPassword } from './util.js';
@@ -227,20 +227,24 @@ app.get('/connect/:platform', (req, res, next) => {
     const u = sessionUser(req);
     if (!u) return res.redirect('/#/login');
     if (u.role !== 'owner') return res.redirect('/#/compose');
-    res.redirect(beginConnect(req.params.platform, u.id));
+    // Started on a portal host (sm.hrgroup.id): Meta returns to the main
+    // address, so remember where to send the person back afterwards.
+    res.redirect(beginConnect(req.params.platform, u.id, '/#/accounts', onPortalHost(req) ? String(req.hostname).toLowerCase() : null));
   } catch (e) { res.redirect(`/#/accounts?error=${encodeURIComponent(e.message)}`); }
 });
 app.get('/connect/:platform/callback', async (req, res) => {
   const { code, state, error, error_description: ed } = req.query;
-  if (error) return res.redirect(`/#/accounts?error=${encodeURIComponent(ed || error)}`);
+  let back = '';
+  try { const h = JSON.parse(kvGet(`connect:${state}`) || 'null')?.returnHost; if (h && isPortalHost(h)) back = portalOrigin(h); } catch { back = ''; }
+  if (error) return res.redirect(`${back}/#/accounts?error=${encodeURIComponent(ed || error)}`);
   try {
     const r = await finishConnect(req.params.platform, code, state);
     const who = one('SELECT * FROM users WHERE id=?', r.userId);
     audit({ user: who, via: 'session' }, r.reconnected ? 'account.reconnect' : 'account.connect', 'account', r.account.id, { username: r.account.username, platform: r.account.platform });
-    res.redirect(`/#/accounts?connected=${encodeURIComponent('@' + r.account.username)}`);
+    res.redirect(`${back}/#/accounts?connected=${encodeURIComponent('@' + r.account.username)}`);
   } catch (e) {
     console.warn('[connect]', e.message);
-    res.redirect(`/#/accounts?error=${encodeURIComponent(e.message)}`);
+    res.redirect(`${back}/#/accounts?error=${encodeURIComponent(e.message)}`);
   }
 });
 

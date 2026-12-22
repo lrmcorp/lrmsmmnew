@@ -1342,6 +1342,16 @@ await step('HR Group portal on its own host (sm.hrgroup.id): HR look at /, sign-
   assert.equal(back.origin + back.pathname, `${B}/auth/hr-group/portal-return`);
   assert.equal((await fetch(back, { redirect: 'manual' })).headers.get('location'), 'https://sm.hrgroup.id/');
   assert.equal((await fetch(`${B}/auth/hr-group/portal-return?h=evil.example`, { redirect: 'manual' })).headers.get('location'), '/hr', 'no open redirect');
+  // Connecting an account from the portal host comes back to the portal host.
+  {
+    const ownerCk = cookie;
+    let c = await fetch(`${B}/connect/instagram`, { redirect: 'manual', headers: { ...H, cookie: ownerCk } });
+    c = await fetch(`${c.headers.get('location')}&auto=portalbrand`, { redirect: 'manual' });
+    const cb = new URL(c.headers.get('location'));
+    assert.equal(cb.origin, B, 'Meta returns to the main address');
+    c = await fetch(cb, { redirect: 'manual' });
+    assert.match(c.headers.get('location'), /^https:\/\/sm\.hrgroup\.id\/#\/accounts\?connected=%40portalbrand$/);
+  }
   // The main address keeps the LRMsmm look.
   assert.ok(!(await fetch(`${B}/`).then((x) => x.text())).includes('data-portal'));
 });
