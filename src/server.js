@@ -28,6 +28,7 @@ import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
 import { hrgEnabled, beginHrg, finishHrg, flowNext, flowHost, hrgLogoutUrl, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
 import { hrPortal, hrPortalLogoFile, PORTAL_PATH, isPortalHost } from './services/portal.js';
 import { keycloakMockRouter } from './services/keycloak-mock.js';
+import { noteClientError } from './services/client-errors.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const app = express();
@@ -243,6 +244,11 @@ app.get('/connect/:platform/callback', async (req, res) => {
   }
 });
 
+// The page reports load failures here (sendBeacon, no session needed).
+app.post('/client-error', express.json({ limit: '8kb', type: () => true }), (req, res) => {
+  noteClientError(req.body, { ip: req.ip, ua: req.headers['user-agent'], host: req.hostname });
+  res.status(204).end();
+});
 app.use('/v1', express.json({ limit: '2mb' }), api);
 // The app shell pins every script and stylesheet to this release. Cloudflare
 // gives browsers a 4-hour cache on .js/.css regardless of our no-cache header,

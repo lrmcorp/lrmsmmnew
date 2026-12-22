@@ -222,6 +222,14 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+- **No blank page on load (2026-12-22).** `public/index.html` shows a Loading
+  indicator inside `#app` until the first route renders. An inline guard reloads
+  once (per minute) if `app.js` never started within 12 s, then shows a Reload
+  button after 15 s. Load failures, uncaught errors and slow loads are sent with
+  `sendBeacon` to `POST /client-error` (no session, 20/min/IP, 8 kB), logged as
+  `[client-error]` and listed for the Owner at `GET /v1/admin/client-errors`
+  (memory, last 200). Cause of the owner's blank pages was not observed directly;
+  production loaded normally when checked.
 - **HR Group portal on its own host (2026-12-22).** `HR_PORTAL_HOSTS` (default
   `sm.hrgroup.id`) serves the portal at `/` on that host (`/hr` redirects to `/`).
   Keycloak only accepts redirect/post-logout URIs on lrmsosmed.playgo.id (checked:

@@ -5689,4 +5689,5 @@ async function route() {
   }
 }
 window.addEventListener('hashchange', route);
+window.__lrmBooted = true;
 route();
