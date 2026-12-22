@@ -103,6 +103,8 @@ api.use((req, _res, next) => {
 // dashboard. An allowlist, so a route added later stays closed to them.
 const CHAT_ADMIN_ALLOW = [
   ['GET', /^\/(me|accounts|companies|stats|events|platform-rules)$/],
+  // One post, to show which post a comment is on (scoped to their accounts).
+  ['GET', /^\/posts\/[^/]+$/],
   ['*', /^\/conversations(?:\/|$)/],
   ['*', /^\/messages\/(sync|sync-status|unreplied)$/],
   ['*', /^\/comments(?:\/|$)/],
