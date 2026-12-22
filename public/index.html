@@ -23,7 +23,38 @@
 <link rel="stylesheet" href="/home-fidelity.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div class="boot-wait" role="status" style="min-height:100vh;display:grid;place-content:center;gap:14px;justify-items:center;color:#475467;font:14px/1.5 system-ui,sans-serif;text-align:center;padding:24px"><div style="width:28px;height:28px;border:3px solid #d0d5dd;border-top-color:#475467;border-radius:50%;animation:boot-spin .8s linear infinite"></div><p id="boot-msg" style="margin:0">Loading…</p><button id="boot-reload" type="button" hidden onclick="location.reload()" style="min-height:40px;padding:8px 16px;border:1px solid #d0d5dd;border-radius:8px;background:#fff">Reload</button></div></div>
+  <style>@keyframes boot-spin{to{transform:rotate(360deg)}}</style>
+  <script>
+  // Never leave a blank page: if the app code fails to load (a deploy in
+  // progress, a dropped connection) reload once, then say so with a button.
+  (function(){
+    var sent=0;
+    function report(kind,msg){
+      if(sent++>4)return;
+      try{navigator.sendBeacon('/client-error',new Blob([JSON.stringify({kind:kind,message:String(msg||'').slice(0,500),path:location.pathname+location.hash.split('?')[0],booted:!!window.__lrmBooted})],{type:'application/json'}));}catch(e){}
+    }
+    window.__lrmReport=report;
+    window.addEventListener('error',function(e){
+      var t=e.target;
+      if(t&&t.tagName==='SCRIPT')report('script_load',t.src);
+      else if(e.message)report('error',e.message+(e.filename?' @'+e.filename.split('?')[0]+':'+e.lineno:''));
+    },true);
+    window.addEventListener('unhandledrejection',function(e){var r=e.reason;report('rejection',r&&(r.stack||r.message)||r);});
+    function waiting(){var w=document.querySelector('#app>.boot-wait');return w&&document.getElementById('app').children.length===1?w:null;}
+    setTimeout(function(){
+      if(!waiting())return;
+      var key='lrm-boot-retry',last=+(sessionStorage.getItem(key)||0);
+      if(!window.__lrmBooted&&Date.now()-last>60000){sessionStorage.setItem(key,String(Date.now()));report('boot_retry','app code did not start');location.reload();return;}
+      report(window.__lrmBooted?'slow_load':'boot_failed','still loading after 12s');
+    },12000);
+    setTimeout(function(){
+      if(!waiting())return;
+      document.getElementById('boot-msg').textContent=window.__lrmBooted?'This is taking longer than usual. Check your connection, or reload.':'The app could not load. Reload to try again.';
+      document.getElementById('boot-reload').hidden=false;
+    },15000);
+  })();
+  </script>
   <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/app.js"></script>
 </body>

@@ -1338,6 +1338,20 @@ await step('HR Group portal on its own host (sm.hrgroup.id): HR look at /, sign-
   assert.ok(!(await fetch(`${B}/`).then((x) => x.text())).includes('data-portal'));
 });
 
+await step('page load failures are reported (no session needed, rate limited) and listed for the Owner only', async () => {
+  const send = (body) => fetch(`${B}/client-error`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body) });
+  assert.equal((await send({ kind: 'script_load', message: 'https://x/app.js?v=1\nfake line', path: '/hr#/messages', booted: false })).status, 204);
+  const list = await http('GET', '/v1/admin/client-errors');
+  assert.equal(list.status, 200);
+  const e = list.json.data[0];
+  assert.deepEqual([e.kind, e.path, e.booted], ['script_load', '/hr#/messages', false]);
+  assert.ok(!e.message.includes('\n'), 'one log line per report');
+  const html = await fetch(`${B}/`).then((x) => x.text());
+  assert.match(html, /class="boot-wait"/, 'the page shows Loading… until the app renders');
+  for (let i = 0; i < 25; i++) await send({ kind: 'error', message: 'x' + i });
+  assert.ok((await http('GET', '/v1/admin/client-errors')).json.data.length <= 21, 'at most 20 a minute per address');
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
