@@ -55,14 +55,14 @@ export function platformConfigured(platform) {
   return platform === 'instagram' ? !!(e.IG_APP_ID && e.IG_APP_SECRET) : !!(e.THREADS_APP_ID && e.THREADS_APP_SECRET);
 }
 
-export function beginConnect(platform, userId, returnTo = '/#/accounts') {
+export function beginConnect(platform, userId, returnTo = '/#/accounts', returnHost = null) {
   if (!clients[platform]) throw err(400, 'validation_failed', "Unknown platform.");
   if (!platformConfigured(platform)) {
     const k = platform === 'instagram' ? 'IG_APP_ID / IG_APP_SECRET' : 'THREADS_APP_ID / THREADS_APP_SECRET';
     throw err(503, 'meta_not_configured', `Integration for ${platform === 'instagram' ? 'Instagram' : 'Threads'} is not configured on the server: set ${k} in the server .env file (/opt/lrmsmmnew/.env), then restart the app.`);
   }
   const st = randomToken(18);
-  kvSet(`connect:${st}`, JSON.stringify({ platform, userId, returnTo, exp: Date.now() + 15 * 60_000 }));
+  kvSet(`connect:${st}`, JSON.stringify({ platform, userId, returnTo, returnHost, exp: Date.now() + 15 * 60_000 }));
   return clients[platform].authorizeUrl(st, redirectUri(platform));
 }
 
@@ -87,7 +87,7 @@ export async function finishConnect(platform, code, st) {
       profile.username, profile.name, profile.avatarUrl, encrypt(accessToken), exp, now(), profile.followers, now(), existing.id);
     assignIfRep(s.userId, existing.id);
     await subscribeAccountWebhooks(one('SELECT * FROM accounts WHERE id=?', existing.id));
-    return { account: publicAccount(one('SELECT * FROM accounts WHERE id=?', existing.id)), returnTo: s.returnTo, reconnected: true, userId: s.userId };
+    return { account: publicAccount(one('SELECT * FROM accounts WHERE id=?', existing.id)), returnTo: s.returnTo, returnHost: s.returnHost || null, reconnected: true, userId: s.userId };
   }
   const aid = id(platform === 'instagram' ? 'ig' : 'th');
   run(`INSERT INTO accounts(id,platform,platform_user_id,username,name,avatar_url,token_enc,token_expires_at,token_issued_at,followers_count,connected_by)
@@ -95,7 +95,7 @@ export async function finishConnect(platform, code, st) {
     aid, platform, profile.platformUserId, profile.username, profile.name, profile.avatarUrl, encrypt(accessToken), exp, now(), profile.followers, s.userId);
   assignIfRep(s.userId, aid);
   await subscribeAccountWebhooks(one('SELECT * FROM accounts WHERE id=?', aid));
-  return { account: publicAccount(one('SELECT * FROM accounts WHERE id=?', aid)), returnTo: s.returnTo, reconnected: false, userId: s.userId };
+  return { account: publicAccount(one('SELECT * FROM accounts WHERE id=?', aid)), returnTo: s.returnTo, returnHost: s.returnHost || null, reconnected: false, userId: s.userId };
 }
 
 // Best effort: a connection must never fail because the webhook subscription

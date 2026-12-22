@@ -4,7 +4,7 @@ import express from 'express';
 import { authenticate, requireWrite, requireOwner, createApiKey, listApiKeys, revokeApiKey, publicUser, createUser, revokeAllMachineAccess } from '../auth.js';
 import { all, run, one, now, kvGet, kvSet } from '../db.js';
 import { err, hashPassword } from '../util.js';
-import { hrPortal, saveHrPortal } from '../services/portal.js';
+import { hrPortal, saveHrPortal, isPortalHost } from '../services/portal.js';
 import { recentClientErrors } from '../services/client-errors.js';
 import * as accounts from '../services/accounts.js';
 import * as posts from '../services/posts.js';
@@ -103,6 +103,8 @@ api.use((req, _res, next) => {
 // dashboard. An allowlist, so a route added later stays closed to them.
 const CHAT_ADMIN_ALLOW = [
   ['GET', /^\/(me|accounts|companies|stats|events|platform-rules)$/],
+  // One post, to show which post a comment is on (scoped to their accounts).
+  ['GET', /^\/posts\/[^/]+$/],
   ['*', /^\/conversations(?:\/|$)/],
   ['*', /^\/messages\/(sync|sync-status|unreplied)$/],
   ['*', /^\/comments(?:\/|$)/],
@@ -301,7 +303,7 @@ api.delete('/accounts/:id', W, requireOwner, (req, res) => {
 });
 api.get('/accounts/:id/publishing-limit', async (req, res) => { assertAccount(U(req), req.params.id); res.json(await accounts.publishingLimit(req.params.id)); });
 api.get('/accounts/:id/insights', (req, res) => { assertAccount(U(req), req.params.id); res.json(eng.accountInsights(req.params.id, req.query)); });
-api.post('/connect/:platform', W, requireOwner, (req, res) => res.json({ url: accounts.beginConnect(req.params.platform, U(req).id, req.body?.return_to) }));
+api.post('/connect/:platform', W, requireOwner, (req, res) => res.json({ url: accounts.beginConnect(req.params.platform, U(req).id, req.body?.return_to, isPortalHost(req.hostname) ? String(req.hostname).toLowerCase() : null) }));
 api.get('/platform-rules', (_req, res) => res.json(RULES));
 
 // ---- posts ----

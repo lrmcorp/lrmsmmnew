@@ -907,6 +907,14 @@ await step('Sign in with HRD: linked by email, starts as Admin with replies only
     assert.equal((await http('GET', '/v1/accounts')).json.data.length, 1);
     assert.equal((await http('GET', '/v1/conversations')).status, 200);
     assert.equal((await http('GET', '/v1/comments')).status, 200);
+    // One post of their account, to show which post a comment is on; nothing to change it.
+    const mine = one('SELECT post_id FROM post_targets WHERE account_id=? LIMIT 1', anyAccount.id)?.post_id;
+    if (mine) {
+      assert.equal((await http('GET', `/v1/posts/${mine}`)).status, 200);
+      assert.equal((await http('PATCH', `/v1/posts/${mine}`, { body: { content: 'x' } })).status, 403);
+    }
+    const other = one('SELECT post_id FROM post_targets WHERE account_id<>? LIMIT 1', anyAccount.id)?.post_id;
+    if (other && !one('SELECT 1 FROM post_targets WHERE post_id=? AND account_id=?', other, anyAccount.id)) assert.equal((await http('GET', `/v1/posts/${other}`)).status, 404, 'posts of other accounts stay hidden');
     for (const [m, p] of [['GET', '/v1/posts'], ['POST', '/v1/posts'], ['GET', '/v1/media'], ['GET', '/v1/generator/runs'], ['GET', '/v1/reply-log'], ['POST', '/v1/api-keys'], ['GET', '/v1/users']]) {
       assert.equal((await http(m, p, m === 'GET' ? {} : { body: {} })).status, 403, `${m} ${p} is closed to Admins`);
     }
@@ -1334,6 +1342,16 @@ await step('HR Group portal on its own host (sm.hrgroup.id): HR look at /, sign-
   assert.equal(back.origin + back.pathname, `${B}/auth/hr-group/portal-return`);
   assert.equal((await fetch(back, { redirect: 'manual' })).headers.get('location'), 'https://sm.hrgroup.id/');
   assert.equal((await fetch(`${B}/auth/hr-group/portal-return?h=evil.example`, { redirect: 'manual' })).headers.get('location'), '/hr', 'no open redirect');
+  // Connecting an account from the portal host comes back to the portal host.
+  {
+    const ownerCk = cookie;
+    let c = await fetch(`${B}/connect/instagram`, { redirect: 'manual', headers: { ...H, cookie: ownerCk } });
+    c = await fetch(`${c.headers.get('location')}&auto=portalbrand`, { redirect: 'manual' });
+    const cb = new URL(c.headers.get('location'));
+    assert.equal(cb.origin, B, 'Meta returns to the main address');
+    c = await fetch(cb, { redirect: 'manual' });
+    assert.match(c.headers.get('location'), /^https:\/\/sm\.hrgroup\.id\/#\/accounts\?connected=%40portalbrand$/);
+  }
   // The main address keeps the LRMsmm look.
   assert.ok(!(await fetch(`${B}/`).then((x) => x.text())).includes('data-portal'));
 });
