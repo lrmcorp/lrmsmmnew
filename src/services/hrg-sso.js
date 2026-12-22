@@ -105,7 +105,7 @@ export async function testHrg() {
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
 /** Returns the Keycloak URL to redirect to, and the sealed flow state for a short-lived cookie. */
-export async function beginHrg(next = '/') {
+export async function beginHrg(next = '/', portalHost = null) {
   if (!hrgEnabled()) throw err(409, 'hrg_not_configured', 'Sign in with HR Group is not set up yet.');
   const e = env(), d = await discover();
   const state = b64url(crypto.randomBytes(24)), nonce = b64url(crypto.randomBytes(24)), verifier = b64url(crypto.randomBytes(48));
@@ -114,7 +114,7 @@ export async function beginHrg(next = '/') {
   for (const [k, v] of Object.entries({ response_type: 'code', client_id: e.clientId, redirect_uri: e.redirectUri, scope: SCOPE(),
     state, nonce, code_challenge: challenge, code_challenge_method: 'S256' })) u.searchParams.set(k, v);
   const safeNext = /^\/(?!\/)[^\s]*$/.test(String(next)) ? String(next) : '/';
-  return { url: u.toString(), flow: encrypt(JSON.stringify({ state, nonce, verifier, next: safeNext, at: Date.now() })) };
+  return { url: u.toString(), flow: encrypt(JSON.stringify({ state, nonce, verifier, next: safeNext, host: portalHost || null, at: Date.now() })) };
 }
 
 function decodeJwtPayload(jwt) {
@@ -126,6 +126,10 @@ function decodeJwtPayload(jwt) {
 const pick = (obj, path) => String(path).split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 /** Where a failed sign-in should land: back on the page it started from. */
+/** The portal host (e.g. sm.hrgroup.id) a sign-in started on, if any. */
+export function flowHost(sealed) {
+  try { return JSON.parse(decrypt(sealed)).host || null; } catch { return null; }
+}
 export function flowNext(sealed) {
   try { const next = String(JSON.parse(decrypt(sealed)).next || '/'); return /^\/(?!\/)/.test(next) ? next : '/'; } catch { return '/'; }
 }
@@ -196,5 +200,5 @@ export async function finishHrg({ code, state, error, error_description }, seale
     audit({ user, via: 'sso' }, 'user.role_from_sso', 'user', user.id, { email: user.email, role: 'owner' });
     user.role = 'owner';
   }
-  return { user, next: flow.next || '/', idToken: tok.id_token };
+  return { user, next: flow.next || '/', host: flow.host || null, idToken: tok.id_token };
 }

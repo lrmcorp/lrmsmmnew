@@ -1292,6 +1292,52 @@ await step('HR Group portal at /hr: own name, logo and colour, sign-in comes bac
   assert.match((await viaPortal('old.staff')).location, /^\/hr\?signin_error=/);
 });
 
+await step('HR Group portal on its own host (sm.hrgroup.id): HR look at /, sign-in hands the session back, sign-out returns there', async () => {
+  const H = { 'x-forwarded-host': 'sm.hrgroup.id' };
+  const jar = {};
+  const keep = (r) => { for (const c of r.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const [k, ...v] = kv.split('='); jar[k] = v.join('='); } };
+  const ck = () => Object.entries(jar).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; ');
+  // Signed out: the root goes straight to HR Group sign-in; /hr points to the root.
+  let r = await fetch(`${B}/`, { redirect: 'manual', headers: H });
+  assert.equal(r.headers.get('location'), '/auth/hr-group/start?next=%2F');
+  assert.equal((await fetch(`${B}/hr`, { redirect: 'manual', headers: H })).headers.get('location'), '/');
+  const html = await fetch(`${B}/?signin_error=x`, { headers: H }).then((x) => x.text());
+  assert.match(html, /<html lang="en" data-portal="hr">/, 'HR Group look at the root of the portal host');
+  // The sign-in itself runs on the main address (the one Keycloak returns to).
+  r = await fetch(`${B}/auth/hr-group/start?next=%2F`, { redirect: 'manual', headers: H });
+  const onMain = new URL(r.headers.get('location'));
+  assert.equal(onMain.origin, B);
+  assert.equal(onMain.searchParams.get('portal'), 'sm.hrgroup.id');
+  r = await fetch(onMain, { redirect: 'manual' }); keep(r);
+  const auth = new URL(r.headers.get('location')); auth.searchParams.set('login_hint', 'lim.staff');
+  r = await fetch(auth, { redirect: 'manual' });
+  r = await fetch(r.headers.get('location'), { redirect: 'manual', headers: { cookie: ck() } });
+  const hand = new URL(r.headers.get('location'));
+  assert.equal(hand.origin, 'https://sm.hrgroup.id');
+  assert.equal(hand.pathname, '/auth/hr-group/handoff');
+  assert.ok(!/lrmsmm_sid=/.test(r.headers.get('set-cookie') || ''), 'no session on the main address');
+  // The one-time link signs in on the portal host, only there and only once.
+  const handPath = hand.pathname + hand.search;
+  assert.match((await fetch(`${B}${handPath}`, { redirect: 'manual' })).headers.get('location'), /signin_error=/, 'not valid on another host');
+  for (const k of Object.keys(jar)) delete jar[k];
+  r = await fetch(`${B}${handPath}`, { redirect: 'manual', headers: H }); keep(r);
+  assert.equal(r.headers.get('location'), '/');
+  assert.equal((await fetch(`${B}/auth/state`, { headers: { cookie: ck() } }).then((x) => x.json())).user.email, 'lim.staff@hrgroup.id');
+  const again = await fetch(`${B}${handPath}`, { redirect: 'manual', headers: H });
+  assert.match(again.headers.get('location'), /signin_error=/, 'the link works once');
+  // Signed in, the root of the portal host is the HR Group app.
+  const app = await fetch(`${B}/`, { headers: { ...H, cookie: ck() } }).then((x) => x.text());
+  assert.match(app, /data-portal="hr"/);
+  // Sign-out ends HR Group too and comes back to the portal host.
+  r = await fetch(`${B}/auth/hr-group/logout`, { redirect: 'manual', headers: { ...H, cookie: ck() } });
+  const back = new URL(new URL(r.headers.get('location')).searchParams.get('post_logout_redirect_uri'));
+  assert.equal(back.origin + back.pathname, `${B}/auth/hr-group/portal-return`);
+  assert.equal((await fetch(back, { redirect: 'manual' })).headers.get('location'), 'https://sm.hrgroup.id/');
+  assert.equal((await fetch(`${B}/auth/hr-group/portal-return?h=evil.example`, { redirect: 'manual' })).headers.get('location'), '/hr', 'no open redirect');
+  // The main address keeps the LRMsmm look.
+  assert.ok(!(await fetch(`${B}/`).then((x) => x.text())).includes('data-portal'));
+});
+
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 const failed = results.filter((r) => r[0] === '✗').length;
