@@ -962,11 +962,20 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
   assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: mine.source, account_ids: [target.id] } })).json.replayed, true, 'idempotent');
   await tick();
   assert.equal(one('SELECT status FROM post_targets WHERE post_id=?', rep.json.post_id).status, 'published');
-  // Share our own live Story to the sister account.
-  const live = (await http('GET', `/v1/stories/live?account_id=${igs[0].id}`)).json.data;
-  assert.equal(live.length, 1);
-  const own = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3', source: live[0].source, account_ids: [igs[1].id] } });
-  assert.equal(own.status, 201);
+  // A customer's Story goes only to the account it mentions; never to another account.
+  const otherIg = igs.find((a) => a.id !== target.id);
+  const elsewhere = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3', source: mine.source, account_ids: [otherIg.id] } });
+  assert.equal(elsewhere.status, 400);
+  assert.equal(elsewhere.json.error.code, 'repost_other_account');
+  const both = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3b', source: mine.source, account_ids: [target.id, otherIg.id] } });
+  assert.equal(both.status, 400, 'not even together with the mentioned account');
+  const implicit = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3c', source: mine.source } });
+  assert.equal(implicit.status, 201, 'with no account given, the mentioned account is used');
+  assert.equal(implicit.json.account_id, target.id);
+  assert.deepEqual((await import('../src/db.js')).all('SELECT account_id FROM post_targets WHERE post_id=?', implicit.json.post_id).map((r) => r.account_id), [target.id]);
+  // Sharing our own live Stories to other accounts is gone.
+  assert.equal((await http('GET', `/v1/stories/live?account_id=${igs[0].id}`)).status, 404);
+  assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r3d', source: { type: 'own', account_id: igs[0].id, story_id: 'x' }, account_ids: [igs[1].id] } })).status, 400);
   // Admins may repost for their accounts.
   const dewi = one("SELECT id FROM users WHERE email='dewi@hrgroup.id'");
   if (dewi) {
@@ -975,7 +984,7 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
       await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
       assert.equal((await http('GET', '/v1/stories/mentions')).status, 200);
       assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r4', source: mine.source, account_ids: [target.id] } })).status, 201);
-      assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r5', source: mine.source, account_ids: [igs.find((a) => a.id !== target.id).id] } })).status, 404, 'only assigned accounts');
+      assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r5', source: mine.source, account_ids: [igs.find((a) => a.id !== target.id).id] } })).status, 400, 'only the mentioned account');
     });
   }
 });
