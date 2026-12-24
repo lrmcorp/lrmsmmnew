@@ -1401,3 +1401,13 @@ See [account-agent sessions](ACCOUNT_AGENT_SESSIONS.md). The earlier deployment
 record above remains historical until the new release passes the actual receiver.
 Preserve main’s Brand Kit raw-length fix, personal AI settings entry, available-key
 provider defaults, Codex Responses adapter and ffmpeg/ffprobe CI setup.
+
+- **2026-12-24, DM replies up to 7 days (Human Agent tag).** Between 24 hours and
+  7 days after the customer's last message, `sendMessage` sends with
+  `messaging_type=MESSAGE_TAG, tag=HUMAN_AGENT` (every LRMsmm DM reply is typed by
+  a person). Conversations expose `reply_mode` (`standard` | `human_agent` | null)
+  and `reply_window_ends_at` is the effective end (24 h or 7 d). If Meta refuses
+  the tag (Human Agent not approved in App Review), the API returns 422
+  `human_agent_unavailable` with Meta's reason. Customer photos now show in the
+  thread instead of "[attachment]". Tested with the Graph mock only; whether the
+  live app has the Human Agent feature is unknown.
