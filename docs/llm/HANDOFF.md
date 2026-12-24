@@ -393,7 +393,9 @@ anything else; the summary line alone is useless for diagnosis.
       removed. Idempotent per `request_id`.
   - Tested with the Graph mock. Real Story mentions and the Stories edge have
     not been seen live; Instagram's CDN links may expire before download, which
-    returns `story_download_failed`.
+    returns `story_download_failed` (HTTP 422 since 2026-12-24: a 502 body was
+    replaced in production, the owner only saw "HTTP 502 without a valid JSON
+    response"). Media URL downloads now send a User-Agent.
 
 - **Sign in with HRD and the Admin role (2026-12-17).** `/auth/login` tries the
   local password, then the HRD Sanctum API (`HRD_API_BASE`, default

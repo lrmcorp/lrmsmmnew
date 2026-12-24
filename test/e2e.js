@@ -973,6 +973,17 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
   assert.equal(implicit.status, 201, 'with no account given, the mentioned account is used');
   assert.equal(implicit.json.account_id, target.id);
   assert.deepEqual((await import('../src/db.js')).all('SELECT account_id FROM post_targets WHERE post_id=?', implicit.json.post_id).map((r) => r.account_id), [target.id]);
+  // When Instagram does not hand over the file, the reason reaches the person (422, not a bare 502).
+  {
+    const msgId = mine.source.message_id;
+    const before = one('SELECT attachments FROM messages WHERE id=?', msgId).attachments;
+    run('UPDATE messages SET attachments=? WHERE id=?', JSON.stringify([{ type: 'story_mention', url: `${B}/__mock/ig/cdn/missing` }]), msgId);
+    const gone = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3e', source: mine.source } });
+    run('UPDATE messages SET attachments=? WHERE id=?', before, msgId);
+    assert.equal(gone.status, 422);
+    assert.equal(gone.json.error.code, 'story_download_failed');
+    assert.match(gone.json.error.message, /Instagram did not hand over the Story file/);
+  }
   // Sharing our own live Stories to other accounts is gone.
   assert.equal((await http('GET', `/v1/stories/live?account_id=${igs[0].id}`)).status, 404);
   assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r3d', source: { type: 'own', account_id: igs[0].id, story_id: 'x' }, account_ids: [igs[1].id] } })).status, 400);
