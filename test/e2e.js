@@ -609,15 +609,30 @@ await step('team assignments restrict DM history and sync status immediately acr
   await http('PUT', `/v1/users/${repId}/accounts`, { body: { account_ids: [ig.id, sp.id] } });
 });
 
-await step('messages: reply clears it; 24h window enforced; done/open', async () => {
+await step('messages: reply clears it; Human Agent tag from 24h to 7 days; done/open', async () => {
   const r = await http('POST', `/v1/conversations/${rinaConv.id}/messages`, { body: { text: 'Masih ada Kak, jam 08.00 dan 10.00 ✨' } });
   assert.equal(r.status, 201, JSON.stringify(r.json)); assert.equal(r.json.needs_reply, false);
   assert.equal(r.json.messages.at(-1).direction, 'out'); assert.equal(r.json.messages.at(-1).sent_by, 'Reyner');
   const all2 = (await http('GET', `/v1/conversations?filter=all&account_id=${ig.id}`)).json.data;
   const bayu = all2.find((c) => c.participant.username === 'bayu_w');
+  const agentSwitch = (body) => fetch(`${B}/__mock/ig/simulate/human-agent`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((x) => x.json());
   run('UPDATE conversations SET last_inbound_at=? WHERE id=?', new Date(Date.now() - 2 * 864e5).toISOString(), bayu.id);
+  const listed = (await http('GET', `/v1/conversations?filter=all&account_id=${ig.id}`)).json.data.find((c) => c.id === bayu.id);
+  assert.equal(listed.can_reply, true); assert.equal(listed.reply_mode, 'human_agent');
+  assert.ok(Date.parse(listed.reply_window_ends_at) - Date.now() > 4.9 * 864e5, 'the window runs to 7 days after the last customer message');
+  // Meta has not enabled the tag: the person learns why and what to do.
+  await agentSwitch({ enabled: false });
+  const refused = await http('POST', `/v1/conversations/${bayu.id}/messages`, { body: { text: 'halo' } });
+  assert.equal(refused.status, 422); assert.equal(refused.json.error.code, 'human_agent_unavailable');
+  assert.match(refused.json.error.message, /Human Agent/);
+  await agentSwitch({ enabled: true });
+  const tagged = await http('POST', `/v1/conversations/${bayu.id}/messages`, { body: { text: 'halo, maaf baru balas' } });
+  assert.equal(tagged.status, 201, JSON.stringify(tagged.json));
+  assert.equal((await agentSwitch({ enabled: true })).last_tag, 'HUMAN_AGENT');
+  run('UPDATE conversations SET last_inbound_at=? WHERE id=?', new Date(Date.now() - 8 * 864e5).toISOString(), bayu.id);
   const late = await http('POST', `/v1/conversations/${bayu.id}/messages`, { body: { text: 'halo' } });
   assert.equal(late.json.error.code, 'messaging_window_closed');
+  assert.equal((await http('GET', `/v1/conversations/${bayu.id}`)).json.can_reply, false);
   const spConv = (await http('GET', `/v1/conversations?account_id=${sp.id}`)).json.data[0];
   assert.equal((await http('PATCH', `/v1/conversations/${spConv.id}`, { body: { status: 'done' } })).json.status, 'done');
   assert.equal((await http('GET', '/v1/messages/unreplied')).json.overdue, 0);

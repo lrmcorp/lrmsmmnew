@@ -198,8 +198,12 @@ export function mockRouter() {
         const conv = [...state.convs.values()].find((c) => c.owner === u && c.peer.id === rec?.id);
         if (!conv) return metaError(res, 100, 'No matching user found', 2018001);
         const lastIn = [...conv.messages].reverse().find((m) => m.dir === 'in');
-        if (!lastIn || Date.now() - new Date(lastIn.at) > 24 * 3600_000) return metaError(res, 10, 'This message is sent outside of allowed window.', 2534022);
+        const age = lastIn ? Date.now() - new Date(lastIn.at) : Infinity;
+        const agent = req.body.tag === 'HUMAN_AGENT' && req.body.messaging_type === 'MESSAGE_TAG';
+        if (agent && state.humanAgentDisabled) return metaError(res, 100, 'Unsupported message tag: HUMAN_AGENT');
+        if (age > (agent ? 7 : 1) * 24 * 3600_000) return metaError(res, 10, 'This message is sent outside of allowed window.', 2534022);
         const mid = `mid_${rid()}`;
+        state.lastSendTag = agent ? 'HUMAN_AGENT' : null;
         conv.messages.push({ id: mid, dir: 'out', text: msg?.text, at: new Date().toISOString() });
         res.json({ recipient_id: rec.id, message_id: mid });
       });
@@ -283,6 +287,8 @@ export function mockRouter() {
     if (!String(req.query.access_token || '')) return metaError(res, 190, 'Invalid OAuth access token');
     res.json({ data: [{ id: `story_own_${req.params.uid}`, media_type: 'IMAGE', media_url: `${config.publicUrl}/__mock/ig/cdn/story/own-${req.params.uid}.jpg`, timestamp: new Date().toISOString() }] });
   });
+  // Test switch: Meta not (yet) enabling the Human Agent tag for this app.
+  r.post('/ig/simulate/human-agent', (req, res) => { state.humanAgentDisabled = req.body.enabled === false; res.json({ ok: true, last_tag: state.lastSendTag ?? null }); });
   r.post('/ig/simulate/dm', async (req, res) => {
     const { owner, owner_id, from, text, webhook = true, story_mention } = req.body;
     let conv = [...state.convs.values()].find((c) => c.owner === owner && c.peer.username === from);

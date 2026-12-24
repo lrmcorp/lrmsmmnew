@@ -691,3 +691,8 @@ dialog .df { padding: 1rem 1.5rem; border-top: 1px solid var(--slate-100); displ
 .rk-history pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font:inherit;font-size:13px;background:var(--surface-2,#f3f4f3);padding:8px;border-radius:8px;margin:6px 0}
 .rk-version{border-top:1px solid var(--line,#e3e5e3);padding:8px 0}
 .dm-story{display:inline-flex;gap:6px;align-items:center;margin-top:4px;font-weight:600}
+/* Human Agent note and customer photos in a DM thread */
+.dm-agent-note { margin: .25rem .75rem 0; color: var(--am-800); }
+.dm-attachments { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .25rem; }
+.dm-attachment img { display: block; max-width: min(220px, 60vw); max-height: 260px; border-radius: .5rem; object-fit: cover; }
+.dm-attachment-label { font-size: .8125rem; }

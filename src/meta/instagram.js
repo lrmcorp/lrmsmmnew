@@ -222,8 +222,13 @@ export async function conversationMessages(conversationId, token, { limit = 25, 
   return out;
 }
 
-export async function sendMessage(igUserId, recipientId, text, token) {
-  const r = await gpost(G(`/${igUserId}/messages`), { recipient: { id: recipientId }, message: { text }, access_token: token });
+export async function sendMessage(igUserId, recipientId, text, token, { humanAgent = false } = {}) {
+  const r = await gpost(G(`/${igUserId}/messages`), {
+    recipient: { id: recipientId }, message: { text },
+    // A person replying 24 hours to 7 days after the customer's last message.
+    ...(humanAgent ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : {}),
+    access_token: token,
+  });
   return { id: String(r.message_id || r.id), recipient_id: r.recipient_id };
 }
 

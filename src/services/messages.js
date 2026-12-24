@@ -11,6 +11,10 @@ import { config } from '../config.js';
 
 export const MESSAGING_PLATFORMS = ['instagram'];
 const WINDOW_MS = 24 * 3600_000;
+// Meta's Human Agent tag lets a person (never automation) answer up to 7 days
+// after the customer's last message. Every reply here is typed by staff.
+const AGENT_MS = 7 * 24 * 3600_000;
+const sinceInbound = (c) => (c.last_inbound_at ? Date.now() - new Date(c.last_inbound_at) : Infinity);
 // The two-minute tick stays shallow: it only has to notice what is new, and a
 // deep walk every two minutes would burn the account's rate limit for nothing.
 // History is fetched once per account by a backfill, and again only on request.
@@ -169,8 +173,10 @@ export function publicConversation(c) {
     last_message: { text: c.last_message_text, at: c.last_message_at, direction: c.last_direction },
     status: c.status, needs_reply: waiting,
     waiting_minutes: waiting ? minutesSince(c.last_inbound_at) : null,
-    can_reply: !!c.last_inbound_at && Date.now() - new Date(c.last_inbound_at) < WINDOW_MS,
-    reply_window_ends_at: c.last_inbound_at ? new Date(new Date(c.last_inbound_at).getTime() + WINDOW_MS).toISOString() : null,
+    can_reply: sinceInbound(c) < AGENT_MS,
+    // 'standard' inside 24 hours, 'human_agent' from 24 hours to 7 days.
+    reply_mode: sinceInbound(c) < WINDOW_MS ? 'standard' : sinceInbound(c) < AGENT_MS ? 'human_agent' : null,
+    reply_window_ends_at: c.last_inbound_at ? new Date(new Date(c.last_inbound_at).getTime() + (sinceInbound(c) < WINDOW_MS ? WINDOW_MS : AGENT_MS)).toISOString() : null,
   };
 }
 
@@ -213,14 +219,22 @@ export async function sendMessage(user, convId, text, { aiDraft = false, aiDraft
   const c = getConv(user, convId);
   const acc = getAccount(c.account_id);
   if (acc.status !== 'active') throw err(422, 'account_expired', `Account @${acc.username} needs to be reconnected`, { account_id: acc.id });
-  if (!c.last_inbound_at || Date.now() - new Date(c.last_inbound_at) > WINDOW_MS) {
-    throw err(422, 'messaging_window_closed', "Instagram only allows replies within 24 hours of the customer's last message. Reply directly in the Instagram app.", { conversation_id: c.id });
+  const since = sinceInbound(c);
+  if (since >= AGENT_MS) {
+    throw err(422, 'messaging_window_closed', "Instagram only allows replies within 7 days of the customer's last message. Reply directly in the Instagram app.", { conversation_id: c.id });
   }
+  const humanAgent = since >= WINDOW_MS;
   let r;
-  try { r = await clients.instagram.sendMessage(acc.platform_user_id, c.participant_id, text, tokenOf(acc)); }
+  try { r = await clients.instagram.sendMessage(acc.platform_user_id, c.participant_id, text, tokenOf(acc), { humanAgent }); }
   catch (e) {
     if (e.code === 'account_expired') { markExpired(acc.id, e.message); throw err(422, 'account_expired', `Account @${acc.username} needs to be reconnected`); }
-    if (e.code === 'messaging_window_closed') throw err(422, 'messaging_window_closed', 'Di luar jendela 24 jam Instagram. Balas langsung dari aplikasi Instagram.');
+    // After 24 hours the reply goes out with Meta's Human Agent tag, which Meta
+    // must enable for the app (App Review: Human Agent).
+    if (humanAgent && (e.code === 'messaging_window_closed' || e.code === 'permission_missing' || /tag|human.?agent/i.test(e.message || ''))) {
+      console.warn('[messages] human agent reply refused:', e.code, e.message);
+      throw err(422, 'human_agent_unavailable', `Meta refused a reply after 24 hours (${e.message}). Replies between 24 hours and 7 days need Meta's Human Agent feature, which must be approved in App Review. Until then, reply from the Instagram app.`, { conversation_id: c.id });
+    }
+    if (e.code === 'messaging_window_closed') throw err(422, 'messaging_window_closed', "Instagram's reply window has closed. Reply directly in the Instagram app.");
     if (e.code === 'permission_missing') throw err(422, 'permission_missing', `Instagram messaging permission has not been granted: ${e.message}`);
     throw err(502, 'platform_error', e.message);
   }

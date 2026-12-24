@@ -4062,6 +4062,25 @@ const drafts = {};
 // The untouched AI draft per conversation or comment, sent along so the server
 // can learn from what staff changed.
 const aiDrafts = {};
+// Photos a customer sent are shown in the thread; anything else is a link.
+function dmAttachments(m) {
+  const items = (m.attachments || []).filter(a => !['story_mention', 'story_reply'].includes(a.type));
+  if (!items.length) return null;
+  return h('div', {
+    class: 'dm-attachments'
+  }, items.map(a => {
+    const isVideo = /video|mp4|quicktime/i.test(a.type || '');
+    const label = isVideo ? 'Video' : /audio/i.test(a.type || '') ? 'Voice message' : /image|photo|jpe?g|png|gif|webp/i.test(a.type || '') || !a.type || a.type === 'file' ? 'Photo' : 'Attachment';
+    if (!a.url) return h('span', { class: 'dm-attachment-label' }, `[${label}]`);
+    if (isVideo || label !== 'Photo') return h('a', { class: 'dm-attachment-label', href: a.url, target: '_blank', rel: 'noopener noreferrer' }, `${label} \u2197`);
+    const link = h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer', class: 'dm-attachment' });
+    const img = h('img', { src: a.url, alt: 'Photo from the customer', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    // Instagram's file links expire; fall back to a plain label.
+    img.onerror = () => link.replaceChildren(h('span', { class: 'dm-attachment-label' }, '[Photo no longer available]'));
+    link.append(img);
+    return link;
+  }));
+}
 function waitBadge(c) {
   if (!c.needs_reply || c.waiting_minutes == null) return null;
   const m = c.waiting_minutes;
@@ -4204,7 +4223,7 @@ async function pageMessages(convId) {
     for (const m of c.messages) {
       box.append(h('div', {
         class: `bubble ${m.direction}`
-      }, m.text || (m.attachments?.some(a => a.type === 'story_mention') ? '' : m.attachments?.length ? '[attachment]' : ''), m.attachments?.some(a => a.type === 'story_mention') ? h('a', {
+      }, m.text || '', dmAttachments(m), m.attachments?.some(a => a.type === 'story_mention') ? h('a', {
         class: 'dm-story',
         href: '#/stories'
       }, icon('img'), ' Mentioned you in their Story · Repost') : null), h('div', {
@@ -4234,7 +4253,11 @@ async function pageMessages(convId) {
     function updateWindow() {
       const left = Date.parse(c.reply_window_ends_at) - Date.now();
       const valid = Number.isFinite(left) && left > 0;
-      countdown.textContent = valid ? 'Sisa balas ' + Math.floor(left / 3600000) + 'j ' + Math.floor(left % 3600000 / 60000) + 'm' : 'Jendela balas 24 jam ditutup';
+      const hrs = Math.floor(left / 3600000);
+      countdown.className = `ui-chip ${c.reply_mode === 'human_agent' ? 'warn' : 'info'}`;
+      countdown.textContent = !valid ? 'Reply window closed' : c.reply_mode === 'human_agent'
+        ? `Human agent reply · ${hrs >= 24 ? Math.floor(hrs / 24) + 'd ' + (hrs % 24) + 'h' : hrs + 'h ' + Math.floor(left % 3600000 / 60000) + 'm'} left`
+        : `Reply window · ${hrs}h ${Math.floor(left % 3600000 / 60000)}m left`;
       ta.disabled = !valid;
       sendBtn.disabled = !valid;
     }
@@ -4331,7 +4354,9 @@ async function pageMessages(convId) {
       class: 'ai-row'
     }, aiBtn, knowledgeBtn), h('div', {
       class: 'dm-compose'
-    }, ta, sendBtn), mySignature ? h('p', {
+    }, ta, sendBtn), c.reply_mode === 'human_agent' ? h('p', {
+      class: 'faint small dm-agent-note'
+    }, 'Over 24 hours since the customer wrote: this reply is sent with Meta\u2019s Human Agent tag, which allows a person to answer for up to 7 days.') : null, mySignature ? h('p', {
       class: 'faint small dm-signature'
     }, 'Added below your message: ', h('b', {}, mySignature)) : null) : h('div', {
       class: 'dm-closed'
@@ -4340,7 +4365,7 @@ async function pageMessages(convId) {
       class: 'small muted'
     }, 'Melalui @' + c.account_username), h('p', {
       class: 'small muted'
-    }, 'Customer messages are shown as written. Replies are available for 24 hours after the latest incoming message.'));
+    }, 'Customer messages are shown as written. Replies are open for 24 hours after the latest incoming message, and up to 7 days as a human agent reply.'));
     threadEl.querySelector('.dm-head')?.append(countdown);
     box.scrollTop = box.scrollHeight;
     if (c.can_reply && document.activeElement?.tagName !== 'TEXTAREA') ta.focus({
