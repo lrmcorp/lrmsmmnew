@@ -52,7 +52,12 @@ export async function repostStory(user, body = {}) {
   if (getAccount(from).platform !== 'instagram') throw err(400, 'validation_failed', 'Stories can only be reposted to Instagram accounts.');
   let m;
   try { m = await media.fromUrl(user.id, url, { in_library: false, original_name: 'story-repost' }); }
-  catch (e) { throw err(502, 'story_download_failed', `Instagram did not hand over the Story file (${e.message}). It may have expired; ask the customer to share it again.`); }
+  catch (e) {
+    // 422, not 502: a proxy in front of the app may replace 502 bodies, which
+    // hid this message behind "HTTP 502 without a valid JSON response".
+    console.warn('[stories] repost download failed:', e.code || '', e.message);
+    throw err(422, 'story_download_failed', `Instagram did not hand over the Story file (${e.message}). It may have expired; ask the customer to share it again.`);
+  }
   const { post } = createPost(user, { content: '', media_ids: [m.id], targets: [{ account_id: from, options: { format: 'story' } }] },
     { source: 'dashboard', idempotencyKey: 'story-repost-' + body.request_id });
   return { post_id: post.id, account_id: from, replayed: false, media: media.publicMedia(m) };

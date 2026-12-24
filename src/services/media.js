@@ -163,6 +163,9 @@ function openValidated(url, redirects = 0) {
           callback(null, options?.all ? addresses : addresses[0].address, addresses[0].family);
         });
       },
+      // Some CDNs (Instagram's Story links among them) refuse requests that
+      // carry no User-Agent; send a plain, honest one.
+      headers: { 'user-agent': `Mozilla/5.0 (compatible; LRMsmm/1.0; +${config.publicUrl})`, accept: 'image/*,video/*;q=0.9,*/*;q=0.5' },
       signal: AbortSignal.timeout(120000),
     }, (response) => {
       const code = response.statusCode;
