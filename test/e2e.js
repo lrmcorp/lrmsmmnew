@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 
 const PORT = 4100 + Math.floor(Math.random() * 500);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lrmsmm-test-'));
-Object.assign(process.env, { META_MOCK: '1', PORT: String(PORT), PUBLIC_URL: `http://localhost:${PORT}`, DATA_DIR: tmp, DISABLE_WORKER: '1' });
+Object.assign(process.env, { META_MOCK: '1', PORT: String(PORT), PUBLIC_URL: `http://localhost:${PORT}`, DATA_DIR: tmp, DISABLE_WORKER: '1', API_RATE_LIMIT: '1000' });
 
 const { app } = await import('../src/server.js');
 const { runPublisherTick } = await import('../src/services/publisher.js');
@@ -133,13 +133,18 @@ await step('reject a decompression bomb: tiny file, enormous pixel count', async
   assert.equal(r.json.error.code, 'image_too_large');
 });
 
-await step('reject bad media: text file and bad aspect ratio', async () => {
+await step('reject a text file; Instagram feed photos of any shape are posted 1:1', async () => {
   const r = await http('POST', '/v1/media/upload', { auth: writeKey, body: Buffer.from('hello world, not an image'), raw: true });
   assert.equal(r.json.error.code, 'media_invalid_format');
   const wide = await sharp({ create: { width: 3000, height: 1000, channels: 3, background: '#000' } }).jpeg().toBuffer();
   const m = (await http('POST', '/v1/media/upload', { auth: writeKey, body: wide, raw: true })).json;
-  const p = await http('POST', '/v1/posts', { auth: writeKey, body: { content: 'x', media_ids: [m.id], targets: [{ account_id: ig.id }] } });
-  assert.equal(p.json.error.code, 'aspect_ratio_invalid');
+  const p = await http('POST', '/v1/posts', { auth: writeKey, body: { content: 'wide photo', media_ids: [m.id], targets: [{ account_id: ig.id }] } });
+  assert.equal(p.status, 201, JSON.stringify(p.json));
+  await tick();
+  assert.equal((await http('GET', `/v1/posts/${p.json.id}`, { auth: writeKey })).json.status, 'published');
+  const sq = one('SELECT m.width, m.height, m.mime FROM kv JOIN media m ON m.id=kv.v WHERE kv.k=?', `ig-square:${m.id}`);
+  assert.deepEqual([sq.width, sq.height, sq.mime], [1080, 1080, 'image/jpeg'], 'Instagram received a 1080x1080 copy');
+  assert.equal(one('SELECT width FROM media WHERE id=?', m.id).width, 3000, 'the uploaded original is unchanged');
 });
 
 await step('read-only key cannot write', async () => {
@@ -302,6 +307,99 @@ await step('chunked video upload (Reels)', async () => {
   assert.equal((await http('GET', `/v1/posts/${r.json.id}`)).json.status, 'published');
   const del = await http('DELETE', `/v1/media/${vid}`, { auth: writeKey });
   assert.equal(del.status, 204);
+});
+
+await step('TikTok: connect, required choices, post a video and photos, track status', async () => {
+  const { config } = await import('../src/config.js');
+  const { refreshMissingPermalinks } = await import('../src/services/publisher.js');
+  const ttPosts = async () => (await fetch(`${B}/__mock/tt/simulate/posts`).then((x) => x.json())).posts;
+  assert.match(await followConnect('tiktok', 'kopisenja.tiktok'), /connected=/);
+  const tt = (await http('GET', '/v1/accounts', { auth: writeKey })).json.data.find((a) => a.platform === 'tiktok');
+  assert.equal(tt.username, 'kopisenja.tiktok');
+  let row = one('SELECT * FROM accounts WHERE id=?', tt.id);
+  assert.ok(row.refresh_token_enc && row.access_expires_at, 'the rotating refresh token is kept');
+  assert.ok(Date.parse(row.token_expires_at) > Date.now() + 100 * 864e5, 'reconnect date follows the refresh token, not the 2-hour access token');
+  // The composer draws TikTok's required page from the latest creator info.
+  let r = await http('GET', `/v1/accounts/${tt.id}/tiktok/creator-info`, { auth: writeKey });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual(r.json.privacy_level_options, ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY']);
+  assert.equal(r.json.stitch_disabled, true); assert.equal(r.json.can_post, true);
+  // A 2-hour access token is refreshed before use, and the rotated refresh token replaces the old one.
+  run('UPDATE accounts SET access_expires_at=? WHERE id=?', new Date(Date.now() - 60_000).toISOString(), tt.id);
+  const { freshToken } = await import('../src/services/accounts.js');
+  await freshToken(one('SELECT * FROM accounts WHERE id=?', tt.id));
+  const after = one('SELECT * FROM accounts WHERE id=?', tt.id);
+  assert.notEqual(after.refresh_token_enc, row.refresh_token_enc); assert.ok(Date.parse(after.access_expires_at) > Date.now() + 3600_000);
+
+  const vid = (await http('POST', '/v1/media/upload', { auth: writeKey, raw: true, body: fs.readFileSync(path.join(tmp, 'v.mp4')), headers: { 'content-type': 'video/mp4' } })).json.id;
+  const post = (options, extra = {}) => http('POST', '/v1/posts', { auth: writeKey, body: { content: 'Behind the roast', media_ids: [vid], targets: [{ account_id: tt.id, options }], ...extra } });
+  const code = (x) => x.json.error?.code;
+  r = await post({}); assert.equal(code(r), 'invalid_options', 'privacy has no default');
+  r = await post({ privacy_level: 'PUBLIC_TO_EVERYONE' }); assert.equal(code(r), 'tiktok_consent_required');
+  r = await post({ privacy_level: 'PUBLIC_TO_EVERYONE', consent: true, commercial: true }); assert.match(r.json.error.message, /promotes yourself, a third party, or both/);
+  r = await post({ privacy_level: 'SELF_ONLY', consent: true, commercial: true, brand_content: true }); assert.match(r.json.error.message, /cannot be set to private/);
+  r = await post({ privacy_level: 'PUBLIC_TO_EVERYONE', consent: true }, { media_ids: [] }); assert.equal(code(r), 'media_required');
+  r = await post({ privacy_level: 'PUBLIC_TO_EVERYONE', consent: true, auto_add_music: true }); assert.equal(code(r), 'invalid_options');
+
+  // Video sent as a file (no verified URL prefix): chunked upload, then status polling.
+  const prefix = config.tiktok.pullPrefix;
+  config.tiktok.pullPrefix = '';
+  try {
+    r = await post({ privacy_level: 'PUBLIC_TO_EVERYONE', allow_comment: true, consent: true, commercial: true, brand_organic: true });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    await tick();
+    const p = (await http('GET', `/v1/posts/${r.json.id}`, { auth: writeKey })).json;
+    assert.equal(p.status, 'published', JSON.stringify(p.targets));
+    assert.match(p.targets[0].permalink, /^https:\/\/www\.tiktok\.com\/@kopisenja\.tiktok\/video\/\d+$/);
+  } finally { config.tiktok.pullPrefix = prefix; }
+  let sent = (await ttPosts()).at(-1);
+  assert.equal(sent.body.source_info.source, 'FILE_UPLOAD');
+  assert.deepEqual([sent.body.post_info.disable_comment, sent.body.post_info.disable_duet, sent.body.post_info.disable_stitch], [false, true, true], 'interactions stay off unless chosen');
+  assert.deepEqual([sent.body.post_info.brand_organic_toggle, sent.body.post_info.brand_content_toggle], [true, false]);
+
+  // Photos are pulled from the verified prefix; a large photo gets a 1080p copy, the original stays.
+  const big = await sharp({ create: { width: 2400, height: 3000, channels: 3, background: '#335' } }).jpeg().toBuffer();
+  const bigId = (await http('POST', '/v1/media/upload', { auth: writeKey, body: big, raw: true, headers: { 'content-type': 'image/jpeg' } })).json.id;
+  const small = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: '#a63' } }).jpeg().toBuffer();
+  const smallId = (await http('POST', '/v1/media/upload', { auth: writeKey, body: small, raw: true, headers: { 'content-type': 'image/jpeg' } })).json.id;
+  r = await http('POST', '/v1/posts', { auth: writeKey, body: { content: 'Two roasts #tt-moderation', media_ids: [smallId, bigId], targets: [{ account_id: tt.id, options: { privacy_level: 'MUTUAL_FOLLOW_FRIENDS', consent: true, photo_title: 'Roast day', auto_add_music: true } }] } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  await tick();
+  let p = (await http('GET', `/v1/posts/${r.json.id}`, { auth: writeKey })).json;
+  assert.equal(p.status, 'published'); assert.equal(p.targets[0].permalink, null, 'no public id until TikTok moderation passes');
+  sent = (await ttPosts()).at(-1);
+  assert.equal(sent.body.source_info.photo_images.length, 2);
+  assert.equal(sent.body.post_info.title, 'Roast day'); assert.equal(sent.body.post_info.auto_add_music, true);
+  const copy = await sharp(Buffer.from(await (await fetch(sent.body.source_info.photo_images[1])).arrayBuffer())).metadata();
+  assert.ok(copy.width <= 1080 && copy.height <= 1920, `${copy.width}x${copy.height}`);
+  assert.equal(one('SELECT width FROM media WHERE id=?', bigId).width, 2400, 'the uploaded original is unchanged');
+  for (let i = 0; i < 5 && !p.targets[0].permalink; i++) { await refreshMissingPermalinks(); p = (await http('GET', `/v1/posts/${r.json.id}`, { auth: writeKey })).json; }
+  assert.match(p.targets[0].permalink || '', /tiktok\.com\/@kopisenja\.tiktok\/photo\/\d+$/);
+
+  // A post TikTok rejects fails with its reason and can start fresh on retry.
+  r = await http('POST', '/v1/posts', { auth: writeKey, body: { content: 'bad #tt-fail-format', media_ids: [smallId], targets: [{ account_id: tt.id, options: { privacy_level: 'SELF_ONLY', consent: true } }] } });
+  await tick();
+  p = (await http('GET', `/v1/posts/${r.json.id}`, { auth: writeKey })).json;
+  assert.equal(p.status, 'failed'); assert.equal(p.targets[0].error_code, 'media_invalid_format');
+  assert.equal(one('SELECT container_id FROM post_targets WHERE id=?', p.targets[0].id).container_id, null);
+
+  // The account's privacy options are checked again at publish time.
+  await fetch(`${B}/__mock/tt/simulate/creator`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ privacy_level_options: ['FOLLOWER_OF_CREATOR', 'SELF_ONLY'] }) });
+  r = await post({ privacy_level: 'PUBLIC_TO_EVERYONE', consent: true });
+  await tick();
+  p = (await http('GET', `/v1/posts/${r.json.id}`, { auth: writeKey })).json;
+  assert.equal(p.targets[0].error_code, 'invalid_options'); assert.match(p.targets[0].error_message, /no longer post with privacy/);
+  await fetch(`${B}/__mock/tt/simulate/creator`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+
+  // TikTok accounts stay out of the Instagram/Threads comment and insight jobs.
+  const { syncAllComments, syncInsights } = await import('../src/services/engagement.js');
+  if (syncAllComments) await syncAllComments();
+  await syncInsights();
+  assert.equal(one('SELECT status FROM accounts WHERE id=?', tt.id).status, 'active');
+  // Disconnecting revokes access and forgets both tokens.
+  assert.equal((await http('DELETE', `/v1/accounts/${tt.id}`)).status, 204);
+  row = one('SELECT * FROM accounts WHERE id=?', tt.id);
+  assert.deepEqual([row.status, row.token_enc, row.refresh_token_enc], ['disconnected', '', null]);
 });
 
 await step('external agent API accepts private ordered media drafts and enforces ownership and scope', async () => {
@@ -985,7 +1083,8 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
   const rep = await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: mine.source, account_ids: [target.id] } });
   assert.equal(rep.status, 201, JSON.stringify(rep.json));
   assert.equal(JSON.parse(one('SELECT options FROM post_targets WHERE post_id=?', rep.json.post_id).options).format, 'story');
-  assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: mine.source, account_ids: [target.id] } })).json.replayed, true, 'idempotent');
+  const again = await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: mine.source, account_ids: [target.id] } });
+  assert.equal(again.json.replayed, true, 'idempotent ' + JSON.stringify(again.json));
   await tick();
   assert.equal(one('SELECT status FROM post_targets WHERE post_id=?', rep.json.post_id).status, 'published');
   // A customer's Story goes only to the account it mentions; never to another account.
@@ -1030,7 +1129,8 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
     await asCookie('', async () => {
       await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
       assert.equal((await http('GET', '/v1/stories/mentions')).status, 200);
-      assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r4', source: mine.source, account_ids: [target.id] } })).status, 201);
+      const r4 = await http('POST', '/v1/stories/repost', { body: { request_id: 'r4', source: mine.source, account_ids: [target.id] } });
+      assert.equal(r4.status, 201, JSON.stringify(r4.json));
       assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r5', source: mine.source, account_ids: [igs.find((a) => a.id !== target.id).id] } })).status, 400, 'only the mentioned account');
     });
   }

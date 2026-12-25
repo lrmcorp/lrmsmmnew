@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 );
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,
-  platform TEXT NOT NULL,                       -- instagram | threads
+  platform TEXT NOT NULL,                       -- instagram | threads | tiktok
   platform_user_id TEXT NOT NULL,
   username TEXT, name TEXT, avatar_url TEXT,
   token_enc TEXT NOT NULL,
@@ -222,6 +222,12 @@ db.exec("UPDATE users SET role='owner' WHERE role='admin'; UPDATE users SET role
 // Brand access (2026-12-18): accounts belong to a brand; HR Group staff get
 // their brand's accounts automatically, minus per-person exclusions.
 if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === 'brand')) db.exec('ALTER TABLE accounts ADD COLUMN brand TEXT');
+// TikTok (2026-12-25): access tokens last 2 hours and are refreshed with a
+// rotating refresh token, so both are kept. token_expires_at holds the refresh
+// token's expiry for TikTok, which is when a reconnect becomes necessary.
+for (const [column, definition] of [['refresh_token_enc', 'TEXT'], ['access_expires_at', 'TEXT']]) {
+  if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === column)) db.exec(`ALTER TABLE accounts ADD COLUMN ${column} ${definition}`);
+}
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'hrd_units')) db.exec('ALTER TABLE users ADD COLUMN hrd_units TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS user_account_denies (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

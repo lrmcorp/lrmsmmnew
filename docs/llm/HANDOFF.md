@@ -222,6 +222,40 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### TikTok posting and Instagram 1:1 photos (2026-12-25)
+
+- **TikTok** is a third platform (`accounts.platform='tiktok'`): Login Kit web OAuth
+  (`/connect/tiktok`), Content Posting API Direct Post (`src/meta/tiktok.js`).
+  Access tokens last 2 hours; `freshToken()` refreshes them with the rotating
+  refresh token (`accounts.refresh_token_enc`, `access_expires_at`, one refresh
+  at a time per account). `token_expires_at` holds the refresh-token expiry.
+- Video: `FILE_UPLOAD` in chunks, or `PULL_FROM_URL` when the media URL starts
+  with `TIKTOK_VERIFIED_URL_PREFIX`. Photos (1-35): pull only, so they need that
+  prefix verified in the TikTok developer app; photos over 1080p get a resized
+  copy (`tiktok-photo:<id>` kv). Each post re-reads creator info, is tracked by
+  its `publish_id` (stored in `post_targets.container_id`, resumed on retry,
+  cleared when TikTok reports FAILED), and gets its public id/permalink later
+  from `refreshMissingPermalinks` when moderation finishes.
+- Composer follows TikTok's Content Sharing Guidelines (`public/tiktok-compose.js`):
+  nickname shown, privacy from `creator_info` with no default, interactions off
+  by default and greyed when disabled, commercial disclosure with the required
+  labels, Music Usage Confirmation / Branded Content Policy declaration. The
+  server requires `privacy_level` and `consent:true` (`tiktok_consent_required`).
+  `GET /v1/accounts/:id/tiktok/creator-info` feeds the page.
+- TikTok accounts are excluded from comment, insight and DM jobs (publishing only).
+  Generator approvals do not set TikTok options; post to TikTok from New Post.
+- Unverified live: no real TikTok app keys or account were used. Until TikTok
+  audits the app, TikTok only accepts posts to private accounts as "Only me".
+  TikTok's guidelines also say an app limited to a team's own accounts is not
+  an acceptable use, so the audit may be refused.
+- **Instagram feed photos are posted 1:1**: non-square photos get a 1080x1080
+  copy at publish time (whole photo centred on a blurred copy, never cropped;
+  `ig-square:<id>` kv). Stories and Reels are unchanged; the aspect-ratio
+  rejection was removed and the composer preview shows the square.
+- Tests: e2e 59/59 (new TikTok step; IG 1:1 step), CI node suite 144, browser
+  suite PASS. `API_RATE_LIMIT` env (default 120/min) is raised to 1000 in e2e
+  because the shared test user hit the limit as the suite grew.
+
 ### Video Editor renders with HyperFrames (2026-12-25)
 The owner asked for the video-editor skill's workflow with HyperFrames as the render engine.
 - `src/services/video-editor/hyperframes.js` turns the edit into an HTML + GSAP composition (index.html + compositions/captions.html) rendered by `@hyperframes/producer@0.10.70` (pinned) in a pinned Chrome headless shell (158.0.8127.107, baked into the image at build time under /opt/hf-chrome, its own early layer so releases share it). Uploads are hard-linked into the job folder under generated names; all text is escaped; strict mode fails a render with a missing clip instead of black frames.

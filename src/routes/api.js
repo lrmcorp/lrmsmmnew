@@ -43,7 +43,7 @@ const buckets = new Map();
 api.use(authenticate, (req, res, next) => {
   if (req.path === '/events') return next();
   const key = req.auth.credentialId || `s:${req.auth.user.id}`;
-  const LIMIT = 120, WINDOW = 60_000;
+  const LIMIT = Number(process.env.API_RATE_LIMIT) || 120, WINDOW = 60_000;
   const t = Date.now();
   let b = buckets.get(key);
   if (!b || t - b.start > WINDOW) { b = { start: t, n: 0 }; buckets.set(key, b); }
@@ -262,7 +262,7 @@ api.get('/agent/drafts', (req, res) => res.json({ data: aiDrafts.listDrafts(U(re
 api.get('/agent/drafts/:id', (req, res) => res.json(aiDrafts.getDraft(U(req), req.params.id)));
 
 // ---- me / accounts ----
-api.get('/me', (req, res) => res.json({ user: { ...publicUser(U(req)), signature: signatureFor(U(req)) }, access: { via: req.auth.via, scope: req.auth.scope }, account_ids: scopeOf(U(req)), integrations: { instagram: accounts.platformConfigured('instagram'), threads: accounts.platformConfigured('threads') } }));
+api.get('/me', (req, res) => res.json({ user: { ...publicUser(U(req)), signature: signatureFor(U(req)) }, access: { via: req.auth.via, scope: req.auth.scope }, account_ids: scopeOf(U(req)), integrations: { instagram: accounts.platformConfigured('instagram'), threads: accounts.platformConfigured('threads'), tiktok: accounts.platformConfigured('tiktok') } }));
 api.get('/accounts', (req, res) => res.json({ data: accounts.listAccounts(U(req)) }));
 api.delete('/companies/:id',sessionOnly,requireOwner,(req,res)=>{deleteCompany(req.params.id);audit(req.auth,'company.delete','company',req.params.id);res.status(204).end();});
 api.get('/companies', (req, res) => res.json({ data: listCompanies(U(req)) }));
@@ -302,6 +302,7 @@ api.delete('/accounts/:id', W, requireOwner, (req, res) => {
   audit(req.auth, 'account.disconnect', 'account', a.id, { username: a.username, platform: a.platform });
   res.status(204).end();
 });
+api.get('/accounts/:id/tiktok/creator-info', async (req, res) => { assertAccount(U(req), req.params.id); res.json(await accounts.tiktokCreatorInfo(req.params.id)); });
 api.get('/accounts/:id/publishing-limit', async (req, res) => { assertAccount(U(req), req.params.id); res.json(await accounts.publishingLimit(req.params.id)); });
 api.get('/accounts/:id/insights', (req, res) => { assertAccount(U(req), req.params.id); res.json(eng.accountInsights(req.params.id, req.query)); });
 api.post('/connect/:platform', W, requireOwner, (req, res) => res.json({ url: accounts.beginConnect(req.params.platform, U(req).id, req.body?.return_to, isPortalHost(req.hostname) ? String(req.hostname).toLowerCase() : null) }));
@@ -413,7 +414,7 @@ api.delete('/media/:id', W, (req, res) => { privateMedia(req, { mutating: true }
 api.get('/comments', (req, res) => res.json(eng.listComments({ ...req.query, reply_status: req.query.reply_status ?? 'unreplied', include_own: req.query.include_own === 'true' }, U(req))));
 api.post('/comments/sync', W, async (req, res) => {
   let n = 0;
-  for (const a of all("SELECT * FROM accounts WHERE status='active'")) if (scopeOf(U(req)) === null || scopeOf(U(req)).includes(a.id)) n += await eng.syncAccountComments(a);
+  for (const a of all("SELECT * FROM accounts WHERE status='active' AND platform IN ('instagram','threads')")) if (scopeOf(U(req)) === null || scopeOf(U(req)).includes(a.id)) n += await eng.syncAccountComments(a);
   res.json({ synced: n });
 });
 const draftText = (b) => (typeof b?.ai_draft_text === 'string' && b.ai_draft_text.trim() ? b.ai_draft_text.slice(0, 2000) : null);

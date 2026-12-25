@@ -8,6 +8,7 @@ import { hrdKpiPanel } from './hrd-kpi-panel.js';
 import { hrGroupPanel, hrPortalPanel } from './hr-group-panel.js';
 import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
+import { tiktokOptions, tiktokProblems, tiktokSubmitOptions } from './tiktok-compose.js';
 import { openReplyKnowledge } from './reply-knowledge.js';
 import { contentWorkspace } from './content-workspace.js';
 import { generatorWorkspace } from './generator-workspace.js';
@@ -162,7 +163,8 @@ const pref = {
 };
 const PLAT = {
   instagram: 'Instagram',
-  threads: 'Threads'
+  threads: 'Threads',
+  tiktok: 'TikTok'
 };
 const initials = s => (s || '?').replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase();
 const plat = p => h('span', {
@@ -1157,7 +1159,9 @@ async function pageCompose(editId) {
   function renderForm() {
     const sel = state.accounts.filter(a => s.selected.has(a.id));
     const igMax = 2200,
-      thMax = 500;
+      thMax = 500,
+      ttMax = s.media.length && s.media.every(m => m.type === 'image') ? 4000 : 2200;
+    const ttBlock = sel.filter(a => a.platform === 'tiktok').flatMap(a => tiktokProblems(a, per(a.id).options, per(a.id).media_ids ? s.media.filter(m => per(a.id).media_ids.includes(m.id)) : s.media));
     const n = len(s.content);
     const ta = h('textarea', {
       placeholder: t("ui.copy.0064"),
@@ -1178,7 +1182,9 @@ async function pageCompose(editId) {
         class: c > igMax ? 'over' : ''
       }, `Instagram ${c}/${igMax}`) : null, sel.some(a => a.platform === 'threads') ? h('span', {
         class: c > thMax ? 'over' : ''
-      }, `Threads ${c}/${thMax}`) : null].filter(Boolean));
+      }, `Threads ${c}/${thMax}`) : null, sel.some(a => a.platform === 'tiktok') ? h('span', {
+        class: c > ttMax ? 'over' : ''
+      }, `TikTok ${c}/${ttMax}`) : null].filter(Boolean));
     };
     updateMeter();
     return [h('h3', {}, t('compose.to')), h('label',{class:'rd-field'},'Company',h('select',{'aria-label':'Destination company',onchange:e=>{composeCompany=e.target.value;s.selected=new Set([...s.selected].filter(id=>state.accounts.some(a=>a.id===id&&(!composeCompany||a.company_id===composeCompany))));render();}},h('option',{value:''},'All companies'),state.companies.map(c=>h('option',{value:c.id,selected:c.id===composeCompany},c.name)))), ui.accountPicker({
@@ -1254,13 +1260,17 @@ async function pageCompose(editId) {
       style: {
         marginTop: '18px'
       }
-    }, editing ? h('a', {
+    }, ttBlock.length ? h('ul', {
+      class: 'tt-block small',
+      role: 'status'
+    }, ttBlock.map(x => h('li', {}, x))) : null, editing ? h('a', {
       class: 'btn',
       href: `#/posts/${editing.id}`
     }, t("common.cancel")) : null, h('button', {
       class: 'btn primary',
       onclick: submit,
-      disabled: !sel.length
+      disabled: !sel.length || ttBlock.length > 0,
+      title: ttBlock[0] || ''
     }, editing ? t("ui.copy.0070") : aiDraft ? s.when === 'now' ? t("ui.copy.0071") : t("ui.copy.0072") : s.when === 'now' ? t("ui.extra.9") : t("compose.schedule")))];
   }
   function perAccount(a) {
@@ -1317,7 +1327,7 @@ async function pageCompose(editId) {
       onchange: e => {
         o.share_to_feed = e.target.checked;
       }
-    }), t("ui.extra.11")) : null) : null, a.platform === 'threads' ? threadsOptions(o) : null);
+    }), t("ui.extra.11")) : null) : null, a.platform === 'threads' ? threadsOptions(o) : null, a.platform === 'tiktok' ? tiktokOptions({ h, api, account: a, options: o, media: s.media, onChange: render }) : null);
     const d = h('details', {
       class: 'per-acc',
       open: custom || Object.keys(o).length > 0
@@ -1440,6 +1450,7 @@ async function pageCompose(editId) {
       const p = per(a.id);
       const text = p.content !== undefined ? p.content : s.content;
       const m = s.media;
+      const squareEl = x => x.type === 'video' ? mediaEl(x) : h('span', { class: 'ig-square' }, h('img', { src: x.url, alt: '', class: 'ig-square-back', 'aria-hidden': 'true' }), mediaEl(x));
       const mediaEl = x => x.type === 'video' ? h('video', {
         src: x.url,
         muted: true,
@@ -1454,7 +1465,9 @@ async function pageCompose(editId) {
         const story = p.options.format === 'story';
         const index = Math.min(slides[a.id] || 0, Math.max(0, m.length - 1));
         const item = m[index];
-        const ratio = story ? '9 / 16' : m[0]?.width && m[0]?.height ? String(m[0].width / m[0].height) : '4 / 5';
+        // Feed photos are posted 1:1; a Reel keeps its own shape.
+        const reel = m.length === 1 && m[0]?.type === 'video';
+        const ratio = story ? '9 / 16' : reel && m[0]?.width && m[0]?.height ? String(m[0].width / m[0].height) : '1 / 1';
         const move = delta => {
           slides[a.id] = (index + delta + m.length) % m.length;
           renderPreview();
@@ -1470,7 +1483,7 @@ async function pageCompose(editId) {
           style: {
             aspectRatio: ratio
           }
-        }, item ? mediaEl(item) : t("ui.copy.0084"), m.length > 1 ? h('span', {
+        }, item ? (story ? mediaEl(item) : squareEl(item)) : t("ui.copy.0084"), m.length > 1 ? h('span', {
           class: 'slide-count'
         }, `${index + 1}/${m.length}`) : null, m.length > 1 ? h('button', {
           type: 'button',
@@ -1505,6 +1518,25 @@ async function pageCompose(editId) {
         }, t("ui.sweep.7", {
           "0": len(text) - 2200
         })) : null);
+      }
+      if (a.platform === 'tiktok') {
+        const item = m[Math.min(slides[a.id] || 0, Math.max(0, m.length - 1))];
+        return h('div', {
+          class: 'pv tiktok'
+        }, h('div', {
+          class: 'hd'
+        }, avatar(a), a.username, h('span', {
+          class: 'when'
+        }, when)), h('div', {
+          class: 'img story',
+          style: { aspectRatio: '9 / 16' }
+        }, item ? mediaEl(item) : 'Add one video or photos', m.length > 1 && m.every(x => x.type === 'image') ? h('span', {
+          class: 'slide-count'
+        }, `${m.length} photos`) : null), text ? h('div', {
+          class: 'cap'
+        }, h('b', {}, `@${a.username}`), text) : null, h('div', {
+          class: 'pv-note'
+        }, m.length && m.every(x => x.type === 'image') ? 'TikTok photo post preview' : 'TikTok video preview'));
       }
       const parts = p.options.thread || [];
       return h('div', {
@@ -1544,8 +1576,10 @@ async function pageCompose(editId) {
       };
       if (p.content !== undefined) _targetValue8.content = p.content;
       if (p.media_ids !== undefined) _targetValue8.media_ids = p.media_ids;
-      const o = structuredClone(p.options);
+      let o = structuredClone(p.options);
       for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+      const acc = state.accounts.find(a => a.id === id);
+      if (acc?.platform === 'tiktok') o = tiktokSubmitOptions(o, p.media_ids ? s.media.filter(m => p.media_ids.includes(m.id)) : s.media);
       if (o.thread) o.thread = o.thread.filter(x => typeof x === 'string' ? x.trim() : x.text?.trim());
       if (o.thread && !o.thread.length) delete o.thread;
       if (o.poll) o.poll.options = o.poll.options.filter(x => x.trim());
@@ -4894,7 +4928,10 @@ async function pageAccounts() {
   }, icon('instagram'), state.accounts.some(a => a.platform === 'instagram') ? t("ui.copy.0365") : t("ui.copy.0366")), h('a', {
     class: 'btn',
     href: '/connect/threads'
-  }, icon('threads'), t("ui.copy.0367"))), h('div', {
+  }, icon('threads'), t("ui.copy.0367")), h('a', {
+    class: 'btn',
+    href: '/connect/tiktok'
+  }, icon('tiktok'), 'Connect TikTok')), h('div', {
     class: 'company-toolbar'
   }, h('select', {
     'aria-label': t("ui.copy.0292"),

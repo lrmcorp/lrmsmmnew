@@ -492,7 +492,7 @@ export const STRINGS = {
   "ui.copy.0027": "Search",
   "ui.copy.0028": "Cmd K",
   "ui.copy.0029": "Unanswered messages",
-  "ui.copy.0030": "Simulation mode. Instagram and Threads are simulated; nothing is published to real accounts.",
+  "ui.copy.0030": "Simulation mode. Instagram, Threads and TikTok are simulated; nothing is published to real accounts.",
   "ui.copy.0031": "messages waiting more than 5 minutes",
   "ui.copy.0032": "Manage content and engagement across every Instagram and Threads account.",
   "ui.copy.0033": "Open Messages",

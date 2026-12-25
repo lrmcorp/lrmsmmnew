@@ -4,15 +4,25 @@ import { err } from '../util.js';
 export const RULES = {
   instagram: {
     text_max: 2200, hashtags_max: 30, mentions_max: 20, media_min: 1, media_max: 10,
-    image_ratio: [0.8, 1.91], reels_seconds: [3, 900], story_video_seconds: [3, 60],
+    image_ratio: [1, 1], reels_seconds: [3, 900], story_video_seconds: [3, 60],
     daily_quota: 100, options: ['format', 'share_to_feed', 'cover_media_id', 'thumb_offset_ms'],
-    formats: 'Foto JPEG/PNG ≤ 8 MB (PNG dikonversi ke JPEG), video MP4/MOV ≤ 300 MB. 1 video = Reels, ≥2 media = carousel.',
+    formats: 'Photos JPEG/PNG up to 8 MB, posted to the feed as 1:1 (1080x1080; non-square photos are centred on a blurred background, never cropped). Videos MP4/MOV up to 300 MB. 1 video = Reels, 2 or more = carousel.',
   },
   threads: {
     text_max: 500, links_max: 5, media_max: 20, video_seconds_max: 300, thread_parts_max: 10,
     daily_quota: 250, options: ['thread', 'poll', 'link_attachment', 'text_attachment', 'topic_tag', 'reply_control'],
     reply_controls: ['everyone', 'accounts_you_follow', 'mentioned_only', 'followers_only', 'parent_post_author_only'],
     formats: 'Teks saja boleh. Foto JPEG/PNG ≤ 8 MB, video ≤ 5 menit. Carousel hingga 20 media.',
+  },
+  // TikTok Content Posting API (Direct Post). The person must choose the privacy
+  // level and interaction settings themselves and agree to TikTok's Music Usage
+  // Confirmation (and the Branded Content Policy for branded content).
+  tiktok: {
+    caption_max: 2200, description_max: 4000, photo_title_max: 90, photos_max: 35, video_seconds_max: 600,
+    daily_quota: 15,
+    privacy_levels: ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'],
+    options: ['privacy_level', 'allow_comment', 'allow_duet', 'allow_stitch', 'commercial', 'brand_organic', 'brand_content', 'is_aigc', 'auto_add_music', 'photo_title', 'consent'],
+    formats: 'One video (MP4/MOV, 23-60 fps, up to 10 minutes; the account may allow less) or 1-35 photos (JPEG, resized to 1080p). No text-only posts.',
   },
 };
 
@@ -30,6 +40,8 @@ export function validateTarget(platform, { content, media, options, accountId })
   for (const k of Object.keys(options || {})) {
     if (!R.options.includes(k)) throw err(400, 'invalid_options', `Option "${k}" is not recognized for ${platform}`, { ...d, option: k });
   }
+
+  if (platform === 'tiktok') return validateTikTok(R, { content, media, options }, d);
 
   if (platform === 'instagram') {
     const fmt = options.format || 'feed';
@@ -51,12 +63,7 @@ export function validateTarget(platform, { content, media, options, accountId })
     if ((content.match(/#[\p{L}\p{N}_]+/gu) || []).length > R.hashtags_max) throw err(400, 'validation_failed', "Instagram allows up to 30 hashtags.", d);
     if ((content.match(/@[\w.]+/g) || []).length > R.mentions_max) throw err(400, 'validation_failed', "Instagram allows up to 20 mentions.", d);
     for (const m of media) {
-      if (m.kind === 'image' && m.width && m.height) {
-        const r = m.width / m.height;
-        if (r < R.image_ratio[0] - 0.01 || r > R.image_ratio[1] + 0.01) {
-          throw err(400, 'aspect_ratio_invalid', `Rasio foto ${m.width}×${m.height} di luar batas Instagram (4:5 sampai 1.91:1)`, { ...d, media_id: m.id });
-        }
-      }
+      // Photos of any shape are accepted: they are posted as a 1:1 copy (see publisher).
       if (m.kind === 'video' && media.length === 1 && m.duration_ms != null) {
         const s = m.duration_ms / 1000;
         if (s < 3 || s > 900) throw err(400, 'media_invalid_format', "Reels must be between 3 seconds and 15 minutes long.", { ...d, media_id: m.id });
@@ -107,5 +114,39 @@ export function validateTarget(platform, { content, media, options, accountId })
       if (mids.length > 1) throw err(400, 'too_many_media', `Thread part ${i + 2} allows up to one media item`, { ...d, thread_part: i + 2 });
       if (!text && !mids.length) throw err(400, 'validation_failed', `Thread part ${i + 2} kosong`, { ...d, thread_part: i + 2 });
     });
+  }
+}
+
+function validateTikTok(R, { content, media, options }, d) {
+  if (!media.length) throw err(400, 'media_required', 'TikTok needs one video or 1-35 photos.', d);
+  const videos = media.filter((m) => m.kind === 'video');
+  const photo = videos.length === 0;
+  if (videos.length && media.length > 1) throw err(400, 'too_many_media', 'A TikTok post is either one video or photos only, not both.', d);
+  if (photo && media.length > R.photos_max) throw err(400, 'too_many_media', `TikTok allows up to ${R.photos_max} photos per post.`, d);
+  if (!photo && videos[0].duration_ms != null && videos[0].duration_ms > R.video_seconds_max * 1000) {
+    throw err(400, 'media_invalid_format', 'TikTok videos can be at most 10 minutes long (the account may allow less).', { ...d, media_id: videos[0].id });
+  }
+  const max = photo ? R.description_max : R.caption_max;
+  if (len(content) > max) throw err(400, 'caption_too_long', `TikTok allows up to ${max} characters for ${photo ? 'a photo description' : 'a video caption'}`, d);
+  if (!R.privacy_levels.includes(options.privacy_level)) {
+    throw err(400, 'invalid_options', 'Choose who can view this TikTok post (privacy_level). TikTok does not allow a default.', d);
+  }
+  for (const k of ['allow_comment', 'allow_duet', 'allow_stitch', 'commercial', 'brand_organic', 'brand_content', 'is_aigc', 'auto_add_music', 'consent']) {
+    if (options[k] != null && typeof options[k] !== 'boolean') throw err(400, 'invalid_options', `${k} must be true or false.`, d);
+  }
+  if (photo && (options.allow_duet || options.allow_stitch)) throw err(400, 'invalid_options', 'Duet and Stitch apply to TikTok videos only.', d);
+  if (!photo && options.auto_add_music) throw err(400, 'invalid_options', 'auto_add_music applies to TikTok photo posts only.', d);
+  if (options.photo_title != null) {
+    if (!photo) throw err(400, 'invalid_options', 'photo_title applies to TikTok photo posts only. Use the caption for videos.', d);
+    if (typeof options.photo_title !== 'string' || len(options.photo_title) > R.photo_title_max) throw err(400, 'invalid_options', `The TikTok photo title can be at most ${R.photo_title_max} characters.`, d);
+  }
+  if (options.commercial) {
+    if (!options.brand_organic && !options.brand_content) throw err(400, 'invalid_options', 'You need to indicate if your content promotes yourself, a third party, or both.', d);
+    if (options.brand_content && options.privacy_level === 'SELF_ONLY') throw err(400, 'invalid_options', 'Branded content visibility cannot be set to private.', d);
+  } else if (options.brand_organic || options.brand_content) {
+    throw err(400, 'invalid_options', 'Turn on content disclosure (commercial) before choosing Your brand or Branded content.', d);
+  }
+  if (options.consent !== true) {
+    throw err(400, 'tiktok_consent_required', "TikTok requires the person posting to agree to TikTok's Music Usage Confirmation (and the Branded Content Policy for branded content) before posting.", d);
   }
 }
