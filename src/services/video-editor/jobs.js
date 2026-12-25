@@ -26,6 +26,9 @@ import { edlSchema, editorSystem, editorPrompt, normaliseEdl, heuristicEdl, fitT
 import { buildAss, wordsOnTimeline } from './captions.js';
 import { render, TRANSITIONS } from './render.js';
 import { resolveDriveLinks, importDriveFile } from './drive.js';
+import { conformClips } from './footage.js';
+import { hyperframesAvailable, buildComposition, renderHyperframes } from './hyperframes.js';
+import { normaliseLoudness, reviewVideo } from './qa.js';
 
 export const LIMITS = { clips: 30, stillSeconds: 6, driveLinks: 10, minSeconds: 10, maxSeconds: 90, sourceSeconds: 20 * 60, musicBytes: 30 * 1024 * 1024, musicSeconds: 15 * 60, queuedPerUser: 5 };
 const STALE_MS = 15 * 60_000;
@@ -79,6 +82,7 @@ function publicJob(j) {
     subtitles: !!j.subtitles, clip_media_ids: parseJSON(j.clip_media_ids, []), drive_links: parseJSON(j.drive_links, []), music_id: j.music_id,
     status: j.status, stage: j.stage, progress: Math.round(j.progress * 100) / 100, notes: parseJSON(j.notes, []), error: j.error,
     output: out, run_id: j.run_id, title: edl?.title || null, caption: edl?.caption || null, duration_seconds: edl?.duration || null,
+    engine: edl?.engine || null, review: edl?.review || null,
     created_at: j.created_at, updated_at: j.updated_at,
   };
 }
@@ -211,6 +215,13 @@ async function processJob(user, jid, signal) {
       clips.push({ index, file: m.path, ...p });
     }
     if (!clips.length) throw err(400, 'no_clips', 'None of the photos or clips is usable.');
+    // Footage intake: variable frame rate, HDR, HEVC/ProRes or rotated clips get
+    // a steady 30 fps H.264 SDR working copy; uploaded originals stay untouched.
+    {
+      const conformed = await conformClips(clips, workDir, { signal, onStep: (s) => step(s, 0.12) });
+      clips.splice(0, clips.length, ...conformed.clips);
+      notes.push(...conformed.notes);
+    }
     if (clips.filter((c) => !c.image).reduce((n, c) => n + c.duration, 0) > LIMITS.sourceSeconds) throw err(400, 'clips_too_long', 'Raw clips are limited to 20 minutes in total per video.');
     // 3. Shots and key frames.
     const candidates = await analyseClips(clips, workDir, { signal, onStep: (s) => step(s, 0.15) });
@@ -265,24 +276,62 @@ async function processJob(user, jid, signal) {
     const overlays = timeline.filter((s) => s.overlay).map((s) => ({ text: s.overlay, start: s.outStart + 0.15, end: s.outStart + (s.end - s.start) - 0.1 }));
     const assFile = path.join(workDir, 'text.ass');
     await fs.writeFile(assFile, buildAss({ hook: edl.hook ? { text: edl.hook, end: Math.min(2.6, total) } : null, overlays, words: wordsOnTimeline(words, timeline), total }));
-    // 7. Render.
+    // 7. Render: HyperFrames (HTML + GSAP in headless Chrome) when available,
+    // else the single-pass ffmpeg render. Both end with the same final check.
     step('Rendering', 0.55);
     const output = path.join(workDir, 'output.mp4');
     let lastWrite = 0;
-    await render({
-      segments: segments.map((s) => { const c = clips.find((x) => x.index === s.clip); return { ...s, file: c.file, width: c.width, height: c.height, hasAudio: c.hasAudio, image: !!c.image }; }),
-      music: music ? { file: music.path, offset: beats.length ? beats[0] : 0 } : null,
-      assFile, output, workDir, signal,
-      onProgress: (f) => { if (Date.now() - lastWrite > 2000) { lastWrite = Date.now(); step('Rendering', 0.55 + 0.42 * f); } },
-    });
+    const withClip = (s) => { const c = clips.find((x) => x.index === s.clip); return { ...s, file: c.file, width: c.width, height: c.height, hasAudio: c.hasAudio, image: !!c.image }; };
+    const progress = (from, span) => (f) => { if (Date.now() - lastWrite > 2000) { lastWrite = Date.now(); step('Rendering', from + span * f); } };
+    let engine = 'ffmpeg', finalTotal = total, review = null;
+    if (await hyperframesAvailable()) {
+      try {
+        // Hard cuts (no transition soup): pieces follow each other; "fade" dips in.
+        let at = 0;
+        const hfTimeline = segments.map((s) => { const x = { ...withClip(s), outStart: at }; at += s.end - s.start; return x; });
+        const hfTotal = at;
+        const hfWords = wordsOnTimeline(words, hfTimeline);
+        const speech = hfWords.length ? hfWords : hfTimeline.filter((s) => s.hasAudio).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) }));
+        const hfDir = path.join(workDir, 'hf');
+        await buildComposition(hfDir, {
+          timeline: hfTimeline, total: hfTotal,
+          hook: edl.hook ? { text: edl.hook } : null,
+          overlays: hfTimeline.filter((s) => s.overlay).map((s) => ({ text: s.overlay, start: s.outStart + 0.15, end: s.outStart + (s.end - s.start) - 0.1 })),
+          words: hfWords, music: music ? { file: music.path, offset: beats.length ? beats[0] : 0 } : null, speech,
+        });
+        const raw = path.join(workDir, 'hf-raw.mp4');
+        await renderHyperframes(hfDir, raw, { signal, onProgress: progress(0.55, 0.33) });
+        step('Balancing sound', 0.9);
+        await normaliseLoudness(raw, output, { signal });
+        step('Checking the video', 0.93);
+        review = await reviewVideo(output, { expected: hfTotal, hasAudio: true, stills: hfTimeline.filter((s) => s.image).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) })), signal });
+        if (!review.ok) throw new Error(review.problems.join(' '));
+        engine = 'hyperframes'; finalTotal = hfTotal; segments = hfTimeline;
+      } catch (e) {
+        if (signal.aborted) throw e;
+        notes.push(`HyperFrames render unavailable (${String(e?.message || e).slice(0, 160)}); the standard render was used.`);
+        review = null;
+      }
+    }
+    if (engine === 'ffmpeg') {
+      await render({
+        segments: segments.map(withClip),
+        music: music ? { file: music.path, offset: beats.length ? beats[0] : 0 } : null,
+        assFile, output, workDir, signal,
+        onProgress: progress(0.55, 0.38),
+      });
+      step('Checking the video', 0.94);
+      review = await reviewVideo(output, { expected: total, hasAudio: true, stills: timeline.filter((s) => clips.find((c) => c.index === s.clip)?.image).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) })), signal }).catch(() => null);
+    }
+    for (const p of review?.problems || []) notes.push(`Check: ${p}`);
     // 8. Media + draft.
     step('Saving', 0.98);
     const m = await media.registerFile(user.id, output, { originalName: `${(edl.title || 'edited-video').replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 60) || 'edited-video'}.mp4`, inLibrary: false });
     const runId = createReelDraft(user, {
       requestId: `video-${jid}`, accountId: job.account_id, title: edl.title || 'Edited video', caption: edl.caption || job.brief, brief: job.brief, mediaId: m.id, language: job.language,
-      note: `Edited automatically from ${clips.length} photo(s)/clip(s) into ${total.toFixed(1)} s${music ? ' with your music' : ''}${words.length ? ' and subtitles' : ''}. Watch the whole video before approving publication.`,
+      note: `Edited automatically from ${clips.length} photo(s)/clip(s) into ${finalTotal.toFixed(1)} s${music ? ' with your music' : ''}${words.length ? ' and subtitles' : ''}. Watch the whole video before approving publication.`,
     });
-    update(jid, { status: 'done', stage: 'Done', progress: 1, output_media_id: m.id, run_id: runId, edl: JSON.stringify({ title: edl.title, hook: edl.hook, caption: edl.caption, duration: +total.toFixed(2), segments: timeline }), notes: JSON.stringify(notes), error: null });
+    update(jid, { status: 'done', stage: 'Done', progress: 1, output_media_id: m.id, run_id: runId, edl: JSON.stringify({ title: edl.title, hook: edl.hook, caption: edl.caption, duration: +finalTotal.toFixed(2), engine, review: review?.facts || null, segments: engine === 'hyperframes' ? segments.map(({ file, ...s }) => s) : timeline }), notes: JSON.stringify(notes), error: null });
   } finally {
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

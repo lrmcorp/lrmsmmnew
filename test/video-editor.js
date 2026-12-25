@@ -161,6 +161,11 @@ test('raw clips become one edited 1080x1920 reel draft, with subtitles and beat-
   assert.ok(p.hasAudio);
   assert.ok(p.duration >= 8 && p.duration <= 13.5, `length near the 10 s target (${p.duration})`);
   assert.equal(done.title, 'Studio tour');
+  // In the production image (Chrome present) the edit renders with HyperFrames and passes the final check.
+  if (await (await import('../src/services/video-editor/hyperframes.js')).hyperframesAvailable()) {
+    assert.equal(done.engine, 'hyperframes', JSON.stringify(done.notes));
+    assert.ok(Math.abs(done.review.lufs + 14) < 2.5, JSON.stringify(done.review));
+  } else assert.equal(done.engine, 'ffmpeg');
   const draft = gen.getRun(user, done.run_id);
   assert.equal(draft.status, 'review');
   assert.equal(draft.content_type, 'reel');
@@ -254,4 +259,52 @@ test('a reel from photos and a clip; Drive folders resume after a failed downloa
   assert.deepEqual(done.drive_links, []);
   const downloads = calls.filter((c) => c.kind === 'drive-download').slice(before).map((c) => c.id);
   assert.deepEqual(downloads, ['1DriveVideoAbc', '1DriveFlakyAbc', '1DriveFlakyAbc'], 'nothing downloaded twice except the file that failed');
+});
+
+test('HyperFrames composition: safe markup, 3-5 word captions with one emphasis, ducking, punch-in on jump cuts', async () => {
+  const hf = await import('../src/services/video-editor/hyperframes.js');
+  const words = 'this is the only pilates trick you really need for a stronger core today'.split(' ').map((w, i) => ({ word: w, start: i * 0.35, end: i * 0.35 + 0.3 }));
+  const groups = hf.captionGroupsHF(words);
+  assert.ok(groups.every((g) => g.words.length >= 2 && g.words.length <= 6), JSON.stringify(groups.map((g) => g.words.length)));
+  assert.ok(groups.every((g) => g.words.filter((w) => w.emphasis).length <= 1), 'at most one emphasised word per caption');
+  const duck = hf.duckingPoints([{ start: 1, end: 3 }], 8);
+  assert.ok(duck.points.some((p) => p.v < 0.2), 'music drops under speech');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lrmsmm-hf-'));
+  const talkFile = one('SELECT path FROM media WHERE id=?', talk.id).path;
+  const wideFile = one('SELECT path FROM media WHERE id=?', wide.id).path;
+  const r = await hf.buildComposition(work, {
+    total: 6,
+    timeline: [
+      { file: talkFile, width: 720, height: 1280, hasAudio: true, start: 0, end: 2, outStart: 0 },
+      { file: talkFile, width: 720, height: 1280, hasAudio: true, start: 3, end: 5, outStart: 2 },
+      { file: wideFile, width: 1280, height: 720, hasAudio: false, start: 0, end: 2, outStart: 4, transition: 'fade' },
+    ],
+    hook: { text: 'Kelas <script>alert(1)</script> pagi' },
+    overlays: [{ text: 'Rp 150rb & gratis "mat"', start: 4.2, end: 5.8 }],
+    words: words.slice(0, 8), speech: [{ start: 0, end: 4 }], music: { file: path.join(dir, 'beat.mp3') },
+  });
+  const html = fs.readFileSync(path.join(work, 'index.html'), 'utf8');
+  assert.ok(!html.includes('<script>alert'), 'text is escaped');
+  assert.match(html, /Kelas &lt;script&gt;/);
+  assert.ok(!html.includes(tmp) && !html.includes(dir), 'no server paths reach the page');
+  assert.match(html, /tl\.set\("#s1w",\{scale:1\.12\}/, 'the jump cut back into the same take is punched in');
+  assert.match(html, /id="s2b"[^>]*blur\(40px\)/, 'landscape footage sits on a blurred copy');
+  assert.match(html, /data-automation=/);
+  assert.equal(r.assets.length, 3);
+  assert.equal(fs.statSync(path.join(work, 'assets', 'a0.mp4')).ino, fs.statSync(talkFile).ino, 'uploads are hard-linked, not copied');
+  assert.ok(fs.existsSync(path.join(work, 'compositions', 'captions.html')));
+  if (!(await hf.hyperframesAvailable())) { fs.rmSync(work, { recursive: true, force: true }); return; }
+  // With Chrome present (the production image), render it and run the final check.
+  const qa = await import('../src/services/video-editor/qa.js');
+  const raw = path.join(work, 'raw.mp4'), out = path.join(work, 'out.mp4');
+  let last = 0;
+  await hf.renderHyperframes(work, raw, { onProgress: (f) => { last = f; } });
+  assert.ok(last > 0.5, 'progress is reported');
+  await qa.normaliseLoudness(raw, out);
+  const review = await qa.reviewVideo(out, { expected: 6, hasAudio: true });
+  assert.equal(review.facts.width, 1080); assert.equal(review.facts.height, 1920);
+  assert.ok(Math.abs(review.facts.duration - 6) < 0.2, String(review.facts.duration));
+  assert.ok(review.ok, review.problems.join(' '));
+  assert.ok(Math.abs(review.facts.lufs + 14) < 2.5, `loudness near -14 LUFS (${review.facts.lufs})`);
+  fs.rmSync(work, { recursive: true, force: true });
 });
