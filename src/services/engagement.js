@@ -24,6 +24,7 @@ function upsertComment(acc, c, mediaId, targetId) {
 }
 
 export async function syncAccountComments(acc) {
+  if (!['instagram', 'threads'].includes(acc.platform)) return 0;
   const token = tokenOf(acc);
   const c = clients[acc.platform];
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -84,7 +85,8 @@ export async function syncRecentComments() {
 
 export async function syncAllComments() {
   let n = 0;
-  for (const a of all("SELECT * FROM accounts WHERE status='active'")) n += await syncAccountComments(a);
+  // Comments and insights are read for Instagram and Threads; TikTok accounts only publish.
+  for (const a of all("SELECT * FROM accounts WHERE status='active' AND platform IN ('instagram','threads')")) n += await syncAccountComments(a);
   return n;
 }
 
@@ -180,7 +182,7 @@ function platformToApi(e, acc) {
 // ---------------- insights ----------------
 export async function syncInsights() {
   const today = new Date().toISOString().slice(0, 10);
-  for (const acc of all("SELECT * FROM accounts WHERE status='active'")) {
+  for (const acc of all("SELECT * FROM accounts WHERE status='active' AND platform IN ('instagram','threads')")) {
     const token = tokenOf(acc);
     const c = clients[acc.platform];
     try {

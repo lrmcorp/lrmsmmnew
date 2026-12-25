@@ -344,7 +344,7 @@ export function gcMedia() {
 }
 
 export const resolveMediaList = (ids) => (ids || []).map((mid) => getMedia(mid));
-export const toPublishMedia = (m) => ({ kind: m.kind, url: mediaUrl(m), alt_text: m.alt_text || undefined, width: m.width, height: m.height, duration_ms: m.duration_ms, size: m.size_bytes });
+export const toPublishMedia = (m) => ({ id: m.id, path: m.path, mime: m.mime, kind: m.kind, url: mediaUrl(m), alt_text: m.alt_text || undefined, width: m.width, height: m.height, duration_ms: m.duration_ms, size: m.size_bytes });
 export { parseJSON };
 
 /** Which parts of a chunked upload already arrived — lets clients resume after a dropped connection. */

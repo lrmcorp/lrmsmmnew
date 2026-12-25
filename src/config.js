@@ -61,6 +61,17 @@ export const config = {
     version: env.THREADS_API_VERSION || 'v1.0',
     scopes: ['threads_basic', 'threads_content_publish', 'threads_read_replies', 'threads_manage_replies', 'threads_manage_insights'],
   },
+  // TikTok Login Kit + Content Posting API (Direct Post). Photos can only be
+  // pulled from a URL whose domain or prefix is verified in the TikTok developer
+  // app; videos are sent as a file unless their URL starts with that prefix.
+  tiktok: {
+    clientKey: env.TIKTOK_CLIENT_KEY || (MOCK ? 'mock-tt-key' : ''),
+    clientSecret: env.TIKTOK_CLIENT_SECRET || (MOCK ? 'mock-tt-secret' : ''),
+    authorizeUrl: MOCK ? `${PUBLIC_URL}/__mock/tt/v2/auth/authorize/` : 'https://www.tiktok.com/v2/auth/authorize/',
+    api: MOCK ? `${PUBLIC_URL}/__mock/tt/open` : 'https://open.tiktokapis.com',
+    scopes: (env.TIKTOK_SCOPES || 'user.info.basic,user.info.profile,user.info.stats,video.publish').split(',').map((x) => x.trim()).filter(Boolean),
+    pullPrefix: (env.TIKTOK_VERIFIED_URL_PREFIX ?? (MOCK ? `${PUBLIC_URL}/m/` : '')).trim(),
+  },
   // How deep a one-off DM history pass walks. Instagram caps each page itself,
   // so depth comes from pages, not from a larger limit.
   dmBackfill: {

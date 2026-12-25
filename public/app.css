@@ -257,6 +257,19 @@ a.item:hover { background: rgb(248 250 252 / .7); }
 .avatar { width: 1.75rem; height: 1.75rem; border-radius: 50%; display: inline-grid; place-items: center; font: 700 .625rem var(--font); color: #fff; flex: none; }
 .avatar.instagram { background: linear-gradient(135deg, #f58529, #dd2a7b 55%, #8134af); }
 .avatar.threads { background: var(--slate-900); }
+.avatar.tiktok { background: linear-gradient(135deg, #25f4ee, #111 45%, #fe2c55); }
+.plat.tiktok svg { color: var(--slate-900); }
+.tt-opts { display: grid; gap: .625rem; margin-top: .625rem; }
+.tt-opts .tt-who { display: flex; align-items: center; gap: .375rem; flex-wrap: wrap; margin: 0; }
+.tt-opts .tt-who img { border-radius: 50%; }
+.tt-opts .tt-group { border: 1px solid var(--slate-200); border-radius: var(--r-lg, 10px); padding: .5rem .75rem; margin: 0; display: grid; gap: .375rem; min-width: 0; }
+.tt-opts .tt-group legend { font-weight: 600; font-size: .8125rem; padding: 0 .25rem; }
+.tt-opts .tt-sub { display: grid; gap: .375rem; padding-left: 1.5rem; }
+.tt-opts .check { align-items: flex-start; overflow-wrap: anywhere; }
+.tt-opts .tt-off { opacity: .55; }
+.tt-warn { color: var(--red-700, #b42318); margin: 0; }
+.tt-consent { margin: 0; }
+.tt-block { color: var(--red-700, #b42318); margin: 0 auto 0 0; padding-left: 1.1rem; max-width: 100%; overflow-wrap: anywhere; }
 .avatar.lg { width: 2.5rem; height: 2.5rem; font-size: .8125rem; border-radius: var(--r-lg); }
 .meter { display: flex; gap: 1rem; font: 600 .75rem var(--font); color: var(--slate-400); margin: -.5rem 0 1rem; justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .meter .over { color: var(--ro-600); }
@@ -285,6 +298,9 @@ a.item:hover { background: rgb(248 250 252 / .7); }
 .pv .hd .when { margin-left: auto; color: var(--slate-400); font-weight: 500; font-size: .6875rem; }
 .pv .img { aspect-ratio: 4 / 5; background: var(--slate-100); position: relative; display: grid; place-items: center; color: var(--slate-400); text-align: center; padding: 1rem; font-weight: 600; }
 .pv .img img, .pv .img video { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+.pv .ig-square { position: absolute; inset: 0; overflow: hidden; }
+.pv .ig-square img { object-fit: contain; }
+.pv .ig-square img.ig-square-back { object-fit: cover; filter: blur(18px) brightness(.85); transform: scale(1.15); }
 .pv .dots { position: absolute; bottom: 8px; left: 0; right: 0; display: flex; justify-content: center; gap: 4px; z-index: 1; }
 .pv .dots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.6); } .pv .dots i:first-child { background: #fff; }
 .pv .cap { padding: .625rem .75rem .875rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--slate-800); }

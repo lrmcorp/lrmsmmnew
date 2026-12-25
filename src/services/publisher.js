@@ -1,7 +1,8 @@
-import { one, all, run, now, db } from '../db.js';
+import { one, all, run, now, db, kvGet, kvSet } from '../db.js';
 import { parseJSON } from '../util.js';
-import { clients, tokenOf, markExpired } from './accounts.js';
-import { getMedia, mediaUrl, toPublishMedia } from './media.js';
+import sharp from 'sharp';
+import { clients, tokenOf, freshToken, markExpired } from './accounts.js';
+import { getMedia, mediaUrl, toPublishMedia, saveBuffer } from './media.js';
 import { refreshPostStatus } from './posts.js';
 import { PlatformError } from '../meta/http.js';
 import { notify } from './notify.js';
@@ -40,7 +41,7 @@ async function publishTarget(t) {
       if (!author || !canAccount(author, acc.id)) return fail('access_revoked', 'The post creator’s access to this account has been revoked.');
     }
 
-    const token = tokenOf(acc);
+    const token = await freshToken(acc);
     const content = t.content ?? post.content ?? '';
     const mediaIds = parseJSON(t.media_ids, null) ?? parseJSON(post.media_ids, []);
     const media = mediaIds.map((m) => toPublishMedia(getMedia(m)));
@@ -50,7 +51,12 @@ async function publishTarget(t) {
     let result;
     if (acc.platform === 'instagram') {
       if (options.cover_media_id) options.cover_url = mediaUrl(getMedia(options.cover_media_id));
-      result = await clients.instagram.publish({ igUserId: acc.platform_user_id, token, caption: content, media, options, onContainer });
+      // Feed photos go to Instagram as 1:1. Stories keep their 9:16 image.
+      const igMedia = options.format === 'story' ? media : await Promise.all(media.map((m) => (m.kind === 'image' ? igSquare(m) : m)));
+      result = await clients.instagram.publish({ igUserId: acc.platform_user_id, token, caption: content, media: igMedia, options, onContainer });
+    } else if (acc.platform === 'tiktok') {
+      const ready = media.every((m) => m.kind === 'image') ? await Promise.all(media.map(tiktokPhoto)) : media;
+      result = await clients.tiktok.publish({ token, username: acc.username, text: content, media: ready, options, onContainer, resumeId: t.container_id });
     } else {
       const thread = (options.thread || []).map((p) => (typeof p === 'string' ? p : { text: p.text || '', media: (p.media_ids || []).map((m) => toPublishMedia(getMedia(m))) }));
       result = await clients.threads.publish({ userId: acc.platform_user_id, token, text: content, media, options: { ...options, thread }, onContainer });
@@ -60,6 +66,8 @@ async function publishTarget(t) {
     console.log(`[publish] ${acc.platform} @${acc.username} OK ${result.permalink || result.id}`);
   } catch (e) {
     const pe = e instanceof PlatformError ? e : new PlatformError(e.code || 'internal_error', e.message, { transient: false });
+    // TikTok: the platform reported nothing was posted, so a retry must start a new post.
+    if (e.clearContainer) run('UPDATE post_targets SET container_id=NULL WHERE id=?', t.id);
     if (e.partial) {
       // Main thread post is live; a continuation failed. Don't retry (would duplicate the main post).
       run(`UPDATE post_targets SET status='published', platform_post_id=?, permalink=?, extra_post_ids=?, published_at=?, error_code='thread_partial', error_message=?, locked_at=NULL WHERE id=?`,
@@ -83,6 +91,43 @@ async function publishTarget(t) {
     const st = refreshPostStatus(t.post_id);
     emit('post.updated', { post_id: t.post_id, account_id: t.account_id, status: st });
   }
+}
+
+// Instagram feed photos are posted 1:1 (1080x1080). A photo that is not square
+// gets a square copy once: the whole photo, centred on a blurred, softened
+// version of itself, so nothing is cropped away. The upload itself is unchanged.
+async function igSquare(m) {
+  if (m.width && m.height && m.width === m.height) return m;
+  const key = `ig-square:${m.id}`;
+  const cached = kvGet(key) && one("SELECT * FROM media WHERE id=? AND status='ready'", kvGet(key));
+  if (cached?.path) return toPublishMedia(cached);
+  const S = 1080;
+  const src = sharp(m.path).rotate();
+  const back = await src.clone().resize(S, S, { fit: 'cover' }).blur(40).modulate({ brightness: 0.85 }).toBuffer();
+  const front = await src.clone().resize(S, S, { fit: 'inside' }).toBuffer();
+  const buf = await sharp(back).composite([{ input: front, gravity: 'centre' }]).flatten({ background: '#ffffff' }).jpeg({ quality: 92, mozjpeg: true }).toBuffer();
+  const owner = one('SELECT user_id FROM media WHERE id=?', m.id)?.user_id || null;
+  const copy = await saveBuffer(owner, buf, { inLibrary: false, originalName: 'instagram-square.jpg' });
+  kvSet(key, copy.id);
+  return toPublishMedia(getMedia(copy.id));
+}
+
+// TikTok photos must be JPEG or WebP and at most 1080p (short side <= 1080 px,
+// long side <= 1920 px). Larger photos get a resized copy once; the original
+// upload is never changed, and the copy is cleaned up like other unused media.
+async function tiktokPhoto(m) {
+  const short = Math.min(m.width || 0, m.height || 0), long = Math.max(m.width || 0, m.height || 0);
+  if (m.mime === 'image/jpeg' && short <= 1080 && long <= 1920) return m;
+  const key = `tiktok-photo:${m.id}`;
+  const cached = kvGet(key) && one("SELECT * FROM media WHERE id=? AND status='ready'", kvGet(key));
+  if (cached?.path) return toPublishMedia(cached);
+  const landscape = (m.width || 0) >= (m.height || 0);
+  const buf = await sharp(m.path).rotate().resize({ width: landscape ? 1920 : 1080, height: landscape ? 1080 : 1920, fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#ffffff' }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+  const owner = one('SELECT user_id FROM media WHERE id=?', m.id)?.user_id || null;
+  const copy = await saveBuffer(owner, buf, { inLibrary: false, originalName: 'tiktok-photo.jpg' });
+  kvSet(key, copy.id);
+  return toPublishMedia(getMedia(copy.id));
 }
 
 let current = null;
@@ -119,6 +164,7 @@ export { all };
 
 /** Retry only the permalink lookup; never publish again to obtain a link. */
 export async function refreshMissingPermalinks() {
+  await refreshTikTokPostIds();
   const since = new Date(Date.now() - 7 * 864e5).toISOString();
   const targets = all(`SELECT t.* FROM post_targets t JOIN accounts a ON a.id=t.account_id
     WHERE t.status='published' AND t.permalink IS NULL AND t.platform_post_id IS NOT NULL
@@ -130,5 +176,24 @@ export async function refreshMissingPermalinks() {
       const link = await clients.instagram.postPermalink(t.platform_post_id, tokenOf(acc));
       if (link) run('UPDATE post_targets SET permalink=? WHERE id=?', link, t.id);
     } catch { /* Keep the confirmed published status; retry on the next job. */ }
+  }
+}
+
+// TikTok gives the public post id only after its moderation. Look it up again
+// for recent TikTok posts that were published without one.
+async function refreshTikTokPostIds() {
+  const since = new Date(Date.now() - 7 * 864e5).toISOString();
+  const targets = all(`SELECT t.* FROM post_targets t JOIN accounts a ON a.id=t.account_id
+    WHERE t.status='published' AND t.permalink IS NULL AND t.container_id IS NOT NULL
+    AND t.published_at > ? AND a.platform='tiktok' AND a.status='active' LIMIT 20`, since);
+  for (const t of targets) {
+    try {
+      const acc = one('SELECT * FROM accounts WHERE id=?', t.account_id);
+      const s = await clients.tiktok.postStatus(await freshToken(acc), t.container_id);
+      if (!s.post_ids[0]) continue;
+      const ids = parseJSON(t.media_ids, null) ?? parseJSON(one('SELECT media_ids FROM posts WHERE id=?', t.post_id)?.media_ids, []);
+      const photo = ids.length > 0 && ids.every((mid) => one('SELECT kind FROM media WHERE id=?', mid)?.kind === 'image');
+      run('UPDATE post_targets SET platform_post_id=?, permalink=? WHERE id=?', s.post_ids[0], clients.tiktok.permalinkFor(acc.username, s.post_ids[0], photo), t.id);
+    } catch { /* Keep the published status; try again on the next job. */ }
   }
 }

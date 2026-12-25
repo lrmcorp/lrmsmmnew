@@ -150,7 +150,7 @@ export const STRINGS_ID = {
   "ui.copy.0026": "Buka menu",
   "ui.copy.0027": "Cari menu",
   "ui.copy.0029": "Pesan belum dibalas",
-  "ui.copy.0030": "Mode simulasi — Instagram & Threads tiruan, tidak ada yang benar-benar terposting.",
+  "ui.copy.0030": "Mode simulasi — Instagram, Threads & TikTok tiruan, tidak ada yang benar-benar terposting.",
   "ui.copy.0031": "pesan belum dibalas lebih dari 5 menit",
   "ui.copy.0032": "Pusat kendali konten dan interaksi seluruh akun Instagram & Threads HR Group.",
   "ui.copy.0033": "Buka Pesan",

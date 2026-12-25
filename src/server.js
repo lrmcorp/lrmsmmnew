@@ -23,6 +23,7 @@ import { plansAssets } from './routes/plans-proxy.js';
 import { beginConnect, finishConnect } from './services/accounts.js';
 import { startWorker } from './worker.js';
 import { mockRouter } from './meta/mock.js';
+import { tiktokMockRouter } from './meta/tiktok-mock.js';
 import { audit } from './services/audit.js';
 import { verifyHrdSignature, replyKpi, notePull } from './services/hrd-kpi.js';
 import { hrgEnabled, beginHrg, finishHrg, flowNext, flowHost, hrgLogoutUrl, CALLBACK_PATH as HRG_CALLBACK, FLOW_COOKIE as HRG_FLOW } from './services/hrg-sso.js';
@@ -41,8 +42,9 @@ if (config.mock) {
   app.use('/__mock/hrd', hrdMockRouter());
   app.use('/__mock/lorium', loriumMockRouter());
   app.use('/__mock/keycloak', keycloakMockRouter());
+  app.use('/__mock/tt', tiktokMockRouter());
   app.use('/__mock', mockRouter());
-  console.log('[mock] META_MOCK=1 — Instagram & Threads are simulated at /__mock');
+  console.log('[mock] META_MOCK=1 — Instagram, Threads and TikTok are simulated at /__mock');
 }
 
 app.get('/healthz', (_q, res) => res.json({ ok: true, mock: config.mock }));
