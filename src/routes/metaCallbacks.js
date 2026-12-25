@@ -8,7 +8,7 @@ import { randomToken } from '../util.js';
 
 export const metaCb = express.Router();
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-metaCb.use(express.urlencoded({ extended: false }));
+const form = express.urlencoded({ extended: false });
 
 function parseSignedRequest(sr, secret) {
   const [sig, payload] = String(sr || '').split('.');
@@ -36,8 +36,8 @@ function handle(platform, kind) {
   };
 }
 for (const p of ['instagram', 'threads']) {
-  metaCb.post(`/meta/${p}/uninstall`, handle(p, 'uninstall'));
-  metaCb.post(`/meta/${p}/delete`, handle(p, 'delete'));
+  metaCb.post(`/meta/${p}/uninstall`, form, handle(p, 'uninstall'));
+  metaCb.post(`/meta/${p}/delete`, form, handle(p, 'delete'));
 }
 // Public Privacy Policy and Terms pages. Meta requires a reachable Privacy Policy
 // URL (and accepts a Terms URL) in App settings > Basic before an app can be

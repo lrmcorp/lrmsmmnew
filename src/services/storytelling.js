@@ -15,6 +15,14 @@ function account(user,aid) {
 export function canUseBrandMedia(user,mid,accountIds=null) {
  return all('SELECT account_id FROM account_brand_assets WHERE media_id=?',mid).some(a=>(!accountIds||accountIds.includes(a.account_id))&&canAccount(user,a.account_id));
 }
+// Another member's draft stays private (generator runs are user-private):
+// its live caption and brief are shown only to its author or once approved.
+function runView(user,runId){
+ const r=one('SELECT user_id,status,caption,brief FROM generator_runs WHERE id=?',runId);
+ if(!r)return{status:'deleted',current_caption:'',current_brief:''};
+ const visible=r.user_id===user.id||['approved','scheduled','published'].includes(r.status);
+ return{status:r.status,current_caption:visible?(r.caption||''):'',current_brief:visible?(r.brief||''):''};
+}
 export function profile(user,aid,sessionId=null) {
  account(user,aid);
  if(sessionId!==null&&typeof sessionId!=='string')throw err(400,'validation_failed',"Invalid story memory session.");
@@ -23,7 +31,7 @@ export function profile(user,aid,sessionId=null) {
  const session=sessionId?one('SELECT * FROM story_memory_sessions WHERE id=? AND account_id=?',sessionId,aid):sessions.length?one('SELECT * FROM story_memory_sessions WHERE id=?',sessions[0].id):null;
  if(sessionId&&!session)throw err(404,'not_found',"Story memory session not found.");
  const assets=all('SELECT * FROM account_brand_assets WHERE account_id=? ORDER BY created_at,id',aid).map(a=>({...a,media:media.publicMedia(one('SELECT * FROM media WHERE id=?',a.media_id))}));
- const episodes=all('SELECT *,COALESCE(session_episode,episode_number) AS episode_number FROM story_episodes WHERE account_id=? AND memory_session_id=? ORDER BY session_episode DESC,episode_number DESC',aid,session?.id||'').map(e=>({...e,product_ids:parseJSON(e.product_ids,[]),status:one('SELECT status FROM generator_runs WHERE id=?',e.run_id)?.status||'deleted',current_caption:one('SELECT caption FROM generator_runs WHERE id=?',e.run_id)?.caption||'',current_brief:one('SELECT brief FROM generator_runs WHERE id=?',e.run_id)?.brief||''}));
+ const episodes=all('SELECT *,COALESCE(session_episode,episode_number) AS episode_number FROM story_episodes WHERE account_id=? AND memory_session_id=? ORDER BY session_episode DESC,episode_number DESC',aid,session?.id||'').map(e=>({...e,product_ids:parseJSON(e.product_ids,[]),...runView(user,e.run_id)}));
  return {...p,bible:session?.bible||'',memory:session?.memory||'',next_episode:session?.next_episode||1,memory_session_id:session?.id||null,memory_session_title:session?.title||'',memory_sessions:sessions,identity:identityMetadata(aid,p),assets:assets.map(a=>({...a,...assetMetadata(a.id)})),episodes};
 }
 export function saveProfile(user,aid,body) {

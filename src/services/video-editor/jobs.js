@@ -33,9 +33,21 @@ const workRoot = () => path.join(config.dataDir, 'video-work');
 const musicDir = () => path.join(config.dataDir, 'video-music');
 
 // ---------- music library (separate from post media: audio is never published) ----------
+export function audioMagic(b) {
+  if (!b || b.length < 12) return false;
+  const s = (i, n) => b.subarray(i, i + n).toString('latin1');
+  return s(0, 3) === 'ID3'                                   // MP3 with ID3 tag
+    || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)               // MPEG frame / ADTS AAC
+    || (s(0, 4) === 'RIFF' && s(8, 4) === 'WAVE')               // WAV
+    || s(4, 4) === 'ftyp'                                       // M4A / MP4
+    || s(0, 4) === 'OggS' || s(0, 4) === 'fLaC';               // Ogg, FLAC
+}
 export async function saveMusic(user, buf, name = 'music') {
   if (!buf?.length) throw err(400, 'validation_failed', 'The music file is empty.');
   if (buf.length > LIMITS.musicBytes) throw err(400, 'music_too_large', 'Music files are limited to 30 MB.');
+  // Only real audio containers reach ffprobe: a playlist or manifest (DASH,
+  // HLS) would make ffmpeg fetch URLs from inside the server.
+  if (!audioMagic(buf)) throw err(400, 'music_invalid', 'That file is not an audio file. Use MP3, M4A, AAC or WAV.');
   await fs.mkdir(musicDir(), { recursive: true });
   const mid = id('mus');
   const file = path.join(musicDir(), mid);

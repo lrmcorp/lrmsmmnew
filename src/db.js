@@ -407,6 +407,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS reply_log (
 );
 CREATE INDEX IF NOT EXISTS reply_log_time ON reply_log(replied_at);
 CREATE INDEX IF NOT EXISTS reply_log_account ON reply_log(account_id, replied_at);`);
+// Where a reply was sent from: only replies typed in the dashboard earn KPI points.
+if (!db.prepare('PRAGMA table_info(reply_log)').all().some(c => c.name === 'channel')) db.exec("ALTER TABLE reply_log ADD COLUMN channel TEXT NOT NULL DEFAULT 'dashboard'");
 
 // The caption/on-image language a session chose, resolved once at creation.
 // Empty on runs created before this column existed; those fall back to the

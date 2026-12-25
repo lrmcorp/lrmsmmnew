@@ -222,6 +222,18 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Security and bug sweep (BugHunter review, 2026-12-25)
+Four reviews (sign-in, access control, untrusted input, end-to-end UI) ran against a local copy with simulated Instagram; no production traffic. Fixed:
+- Sign-in: `next` paths go through `safeLocalPath` (no `/\evil.com` open redirect); the sm.hrgroup.id handoff is bound to the browser that started sign-in (`lrmsmm_hrg_bind` cookie, only its hash travels); password sign-in is limited (10 failures per login name, 50 per IP, 15 min), uses async scrypt and a dummy hash for unknown users; HR Group/HRD email linking never re-points an account linked to another HRD id and links an Owner by email only when Keycloak says `email_verified`; OAuth consent shows the host access is sent to; cross-site GET to HR Group logout is ignored.
+- KPI: replying to our own account's comment earns nothing; replies sent through MCP or an API key are logged with `reply_log.channel` (`mcp`/`api`) and no response time; only `dashboard` replies score. Non-dashboard sends cannot use the 24 h–7 day Human Agent window.
+- Story repost: one repost per customer Story mention, whoever presses it (409 `already_reposted`; mentions list `reposted_post_id`; the UI shows "Reposted"); a replayed `request_id` with another Story is 409; publishing is kicked at once. The page uses the shared Company → Accounts scope.
+- Privacy: disconnect / Meta deletion also deletes `reply_learning` and clears customer handle and text in `reply_log` (timing kept for KPI).
+- Video music: uploads must be real audio by magic bytes; ffprobe/ffmpeg get `-format_whitelist`, so a DASH/HLS manifest cannot make the server fetch URLs.
+- Other: other members' unapproved draft caption/brief no longer shown in Story memory; portal page name no longer treated as a `replace` pattern; a bad `X-File-Name` no longer 500s; the urlencoded parser only runs on the Meta callbacks; Calendar shows Publish-now posts; Admins have no Personal settings link (profile lives in HR Group) and a role label; the overdue popup no longer covers the page bottom; Lorium Test saves typed values first; Meta's reason is shown on platform errors; leftover Indonesian UI text translated.
+- Deploy receiver (needs a one-time manual reinstall on the VPS): keeps the 3 newest backups and 1 failed-data copy, and removes old LRMsmm images only (never a global prune).
+Tested: `npm test` 58/58, CI node suite 143/143, receiver unittest, browser suite. Not tested against real Meta or real HR Group accounts.
+
+
 - **No blank page on load (2026-12-22).** `public/index.html` shows a Loading
   indicator inside `#app` until the first route renders. An inline guard reloads
   once (per minute) if `app.js` never started within 12 s, then shows a Reload

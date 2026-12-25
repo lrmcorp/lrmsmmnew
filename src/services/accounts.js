@@ -154,6 +154,10 @@ export function disconnect(accountId) {
   // Direct messages too, as the Privacy Policy and the Meta data-deletion
   // callback promise: messages go with their conversations (ON DELETE CASCADE).
   run('DELETE FROM conversations WHERE account_id=?', a.id);
+  // Customer text kept for AI reply learning goes too; the reply log keeps
+  // only timing for KPI history, without the customer's handle or the text.
+  run('DELETE FROM reply_learning WHERE account_id=?', a.id);
+  run("UPDATE reply_log SET customer=NULL, text=NULL WHERE account_id=?", a.id);
   for (const k of [`messages-sync:${a.id}`, `messages-backfill:${a.id}`, `webhook-sub:${a.id}`]) run('DELETE FROM kv WHERE k=?', k);
 }
 

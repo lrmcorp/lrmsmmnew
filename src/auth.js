@@ -1,5 +1,5 @@
 import { one, run, all, id, sha256, now } from './db.js';
-import { err, randomToken, hashPassword, verifyPassword } from './util.js';
+import { err, randomToken, hashPassword, verifyPassword, verifyPasswordAsync } from './util.js';
 import { config } from './config.js';
 
 const SESSION_COOKIE = 'lrmsmm_sid';
@@ -17,6 +17,35 @@ export function createUser({ email, password, name, role = 'rep', hrdOnly = fals
 }
 export const userCount = () => one('SELECT COUNT(*) n FROM users').n;
 export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, branch: u.branch || null, hrd_linked: !!u.hrd_user_id, created_at: u.created_at });
+
+export async function checkLoginAsync(email, password) {
+  const u = one('SELECT * FROM users WHERE email=?', String(email || '').trim().toLowerCase());
+  const ok = await verifyPasswordAsync(password || '', u?.password_hash);
+  if (!u || !ok) throw err(401, 'invalid_credentials', "Incorrect email or password.");
+  return u;
+}
+
+// Per IP and per login: 10 failed attempts in 15 minutes, then wait.
+const failures = new Map();
+const LOGIN_WINDOW = 15 * 60_000, LOGIN_MAX = 10;
+const loginKeys = (ip, login) => [`ip:${ip}`, `login:${String(login || '').trim().toLowerCase()}`];
+export function assertLoginAllowed(ip, login) {
+  const t = Date.now();
+  for (const [k, v] of failures) if (t - v.start > LOGIN_WINDOW) failures.delete(k);
+  for (const k of loginKeys(ip, login)) {
+    const v = failures.get(k);
+    // Staff in one office share an IP address, so the IP limit is wider.
+    if (v && v.n >= (k.startsWith('ip:') ? LOGIN_MAX * 5 : LOGIN_MAX)) throw err(429, 'rate_limited', `Too many sign-in attempts. Try again in ${Math.max(1, Math.ceil((v.start + LOGIN_WINDOW - t) / 60_000))} minutes.`);
+  }
+}
+export function noteLoginFailure(ip, login) {
+  const t = Date.now();
+  for (const k of loginKeys(ip, login)) {
+    const v = failures.get(k);
+    if (!v || t - v.start > LOGIN_WINDOW) failures.set(k, { start: t, n: 1 }); else v.n++;
+  }
+}
+export function clearLoginFailures(ip, login) { for (const k of loginKeys(ip, login).slice(1)) failures.delete(k); }
 
 export function checkLogin(email, password) {
   const u = one('SELECT * FROM users WHERE email=?', String(email || '').trim().toLowerCase());

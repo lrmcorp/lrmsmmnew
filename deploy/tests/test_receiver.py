@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -136,3 +137,44 @@ class ReceiverTests(unittest.TestCase):
                 self.assertEqual(compose.call_args.args[0], old)
                 self.assertEqual(compose.call_args.args[1], 'up')
             self.assertEqual((root / 'data' / 'lrmsmm.db').read_text(), 'original-data')
+
+    def test_old_backups_and_failed_data_are_pruned(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'backups').mkdir()
+            names = ['20261201T000000Z-1', '20261202T000000Z-2', '20261203T000000Z-3', '20261204T000000Z-4', '20261205T000000Z-5']
+            for n in names:
+                (root / 'backups' / n / 'data').mkdir(parents=True)
+            for n in ['failed-data-20261201T000000Z-1', 'failed-data-20261203T000000Z-3']:
+                (root / n).mkdir()
+            (root / 'data').mkdir()
+            removed = receiver.prune_backups(root)
+            self.assertEqual(sorted(p.name for p in (root / 'backups').iterdir()), names[-3:])
+            self.assertEqual(sorted(p.name for p in root.iterdir() if p.name.startswith('failed-data-')), ['failed-data-20261203T000000Z-3'])
+            self.assertTrue((root / 'data').is_dir(), 'live data is never touched')
+            self.assertIn(names[0], removed)
+
+    def test_image_pruning_keeps_current_and_previous_and_only_this_app(self):
+        calls = []
+
+        class R:
+            def __init__(self, out='', code=0):
+                self.stdout, self.returncode = out, code
+
+        def run(args, **kw):
+            calls.append(args)
+            if args[:3] == ['docker', 'image', 'inspect']:
+                return R({'cur': 'sha256:cur', 'prev': 'sha256:prev'}.get(args[-1], ''), 0 if args[-1] in ('cur', 'prev') else 1)
+            if args[:2] == ['docker', 'images']:
+                return R('sha256:cur\nsha256:prev\nsha256:old1\nsha256:old2\n' if args[-1] == receiver.IMAGE else '')
+            return R()
+
+        with patch.object(receiver.subprocess, 'run', run):
+            removed = receiver.prune_images(['cur', 'prev', None])
+        rm = [a[-1] for a in calls if a[:3] == ['docker', 'image', 'rm']]
+        self.assertEqual(sorted(rm), ['sha256:old1', 'sha256:old2'])
+        self.assertEqual(len(removed), 2)
+        listed = [a[-1] for a in calls if a[:2] == ['docker', 'images']]
+        self.assertEqual(listed, [receiver.IMAGE, receiver.TEAMMATES_IMAGE], 'only this application\'s repositories are listed')
+        self.assertFalse(any('prune' in a for a in calls), 'never a global prune')
+

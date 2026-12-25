@@ -71,7 +71,7 @@ export function beatsFromOnsets(onset, { rate = RATE, hop = HOP } = {}) {
 /** Decode a music file and return its beat times within the first `seconds`. */
 export async function detectBeats(file, workDir, { seconds = 120, signal } = {}) {
   const raw = path.join(workDir, 'music.pcm');
-  await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-t', String(seconds), '-i', file, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-y', raw], { signal, timeoutMs: 120_000 });
+  await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-t', String(seconds), '-format_whitelist', 'mp3,mov,mp4,m4a,wav,aac,ogg,flac', '-i', file, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-y', raw], { signal, timeoutMs: 120_000 });
   const buf = await fs.readFile(raw);
   await fs.rm(raw, { force: true });
   const samples = new Float32Array(buf.length / 2);

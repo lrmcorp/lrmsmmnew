@@ -581,7 +581,7 @@ export async function generatorWorkspace(ctx, workspace) {
       class: 'rd-readiness'
     }, ...(missing.length ? missing.map(item => h('div', {
       class: 'rd-check-item warn'
-    }, icon('warn'), h('span', {}, item.text), item.fix ? B('Lengkapi', item.fix, 'ui-text-button') : link('Open', item.url, 'ui-text-button'), item.account ? B('Lewati', () => {
+    }, icon('warn'), h('span', {}, item.text), item.fix ? B('Complete', item.fix, 'ui-text-button') : link('Open', item.url, 'ui-text-button'), item.account ? B('Lewati', () => {
       selection = selection.filter(id => id !== item.account.id);
       drawAccounts();
       update();

@@ -176,10 +176,10 @@ function openValidated(url, redirects = 0) {
         let next; try { next = new URL(response.headers.location, url); } catch { return reject(err(400, 'media_fetch_failed', "Invalid redirect.")); }
         return resolve(openValidated(next, redirects + 1));
       }
-      if (code !== 200) { response.resume(); return reject(err(400, 'media_fetch_failed', `Gagal mengunduh (HTTP ${code})`)); }
+      if (code !== 200) { response.resume(); return reject(err(400, 'media_fetch_failed', `Download failed (HTTP ${code})`)); }
       resolve(response);
     });
-    request.on('error', (e) => reject(err(400, 'media_fetch_failed', `Gagal mengunduh: ${e.message}`)));
+    request.on('error', (e) => reject(err(400, 'media_fetch_failed', `Download failed: ${e.message}`)));
   });
 }
 
@@ -193,7 +193,7 @@ export async function fromUrl(userId, rawUrl, opts = {}) {
   const res = config.mock
     ? await (async () => {
       const r = await fetch(u, { redirect: 'follow', signal: AbortSignal.timeout(120000) });
-      if (!r.ok) throw err(400, 'media_fetch_failed', `Gagal mengunduh (HTTP ${r.status})`);
+      if (!r.ok) throw err(400, 'media_fetch_failed', `Download failed (HTTP ${r.status})`);
       return Object.assign(r.body, { headers: Object.fromEntries(r.headers) });
     })()
     : await openValidated(u);

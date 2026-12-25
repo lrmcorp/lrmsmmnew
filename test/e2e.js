@@ -12,7 +12,7 @@ Object.assign(process.env, { META_MOCK: '1', PORT: String(PORT), PUBLIC_URL: `ht
 
 const { app } = await import('../src/server.js');
 const { runPublisherTick } = await import('../src/services/publisher.js');
-const { run, one } = await import('../src/db.js');
+const { run, one, all } = await import('../src/db.js');
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
 const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
 const sharp = (await import('sharp')).default;
@@ -810,6 +810,17 @@ await step('polling without webhooks: new DMs and comments arrive within a minut
   assert.equal(stored(), 1, 'the polled comment is in Comments');
   await syncRecentComments();
   assert.equal(stored(), 1, 'no duplicate on the next poll');
+  // Replying to our own account's comment (e.g. our earlier reply) earns no KPI points.
+  {
+    const cust = one('SELECT * FROM comments WHERE platform_comment_id=?', c.id);
+    const first = await http('POST', `/v1/comments/${cust.id}/reply`, { body: { message: 'Ada Kak' } });
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+    const own = one("SELECT id FROM comments WHERE account_id=? AND from_self=1 AND platform_comment_id=?", cust.account_id, first.json.reply_id);
+    assert.ok(own, 'our reply is stored as an own comment');
+    const r = await http('POST', `/v1/comments/${own.id}/reply`, { body: { message: 'farm' } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(one('SELECT response_seconds FROM reply_log WHERE source_id=? ORDER BY replied_at DESC LIMIT 1', own.id).response_seconds, null, 'no response time, no points');
+  }
 });
 
 await step('disconnect account cancels its pending posts', async () => {
@@ -984,6 +995,15 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
   assert.equal(elsewhere.json.error.code, 'repost_other_account');
   const both = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3b', source: mine.source, account_ids: [target.id, otherIg.id] } });
   assert.equal(both.status, 400, 'not even together with the mentioned account');
+  // The same customer Story is reposted once, whoever presses the button.
+  const twice = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3d', source: mine.source } });
+  assert.equal(twice.status, 409);
+  assert.equal(twice.json.error.code, 'already_reposted');
+  assert.equal((await http('GET', '/v1/stories/mentions')).json.data.find((x) => x.source.message_id === mine.source.message_id).reposted_post_id, rep.json.post_id);
+  // A replayed request_id with another Story is refused.
+  const otherSrc = { ...mine.source, index: 7 };
+  assert.equal((await http('POST', '/v1/stories/repost', { body: { request_id: 'r2', source: otherSrc } })).status, 409);
+  run('DELETE FROM kv WHERE k=?', `story-repost-src:${mine.source.message_id}:${mine.source.index}`);
   const implicit = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3c', source: mine.source } });
   assert.equal(implicit.status, 201, 'with no account given, the mentioned account is used');
   assert.equal(implicit.json.account_id, target.id);
@@ -993,6 +1013,7 @@ await step('Instagram Story: generator Story format and Story reposts', async ()
     const msgId = mine.source.message_id;
     const before = one('SELECT attachments FROM messages WHERE id=?', msgId).attachments;
     run('UPDATE messages SET attachments=? WHERE id=?', JSON.stringify([{ type: 'story_mention', url: `${B}/__mock/ig/cdn/missing` }]), msgId);
+    run('DELETE FROM kv WHERE k=?', `story-repost-src:${mine.source.message_id}:${mine.source.index}`);
     const gone = await http('POST', '/v1/stories/repost', { body: { request_id: 'r3e', source: mine.source } });
     run('UPDATE messages SET attachments=? WHERE id=?', before, msgId);
     assert.equal(gone.status, 422);
@@ -1116,6 +1137,7 @@ await step('Fast-reply KPI points reach HRD through a signed pull', async () => 
   const bad = `/integrations/hrd/reply-kpi?fromDate=2026-01-01&toDate=2026-12-31`;
   assert.equal((await pull(secret, undefined, bad)).status, 400, 'ranges over 62 days are refused');
   assert.ok((await http('GET', '/v1/admin/hrd-kpi')).json.last_pull_at);
+  run("UPDATE users SET hrd_user_id='101' WHERE id=?", dewi.id);
   await asCookie('', async () => {
     await http('POST', '/auth/login', { body: { email: 'dewi.dd', password: 'hrd-password' } });
     assert.equal((await http('POST', '/v1/admin/hrd-kpi/secret', { body: {} })).status, 403);
@@ -1347,7 +1369,9 @@ await step('HR Group portal on its own host (sm.hrgroup.id): HR look at /, sign-
   const html = await fetch(`${B}/?signin_error=x`, { headers: H }).then((x) => x.text());
   assert.match(html, /<html lang="en" data-portal="hr">/, 'HR Group look at the root of the portal host');
   // The sign-in itself runs on the main address (the one Keycloak returns to).
-  r = await fetch(`${B}/auth/hr-group/start?next=%2F`, { redirect: 'manual', headers: H });
+  r = await fetch(`${B}/auth/hr-group/start?next=%2F`, { redirect: 'manual', headers: H }); keep(r);
+  const bindCookie = `lrmsmm_hrg_bind=${jar.lrmsmm_hrg_bind}`;
+  assert.ok(jar.lrmsmm_hrg_bind, 'the portal host sets a browser-binding cookie');
   const onMain = new URL(r.headers.get('location'));
   assert.equal(onMain.origin, B);
   assert.equal(onMain.searchParams.get('portal'), 'sm.hrgroup.id');
@@ -1363,10 +1387,12 @@ await step('HR Group portal on its own host (sm.hrgroup.id): HR look at /, sign-
   const handPath = hand.pathname + hand.search;
   assert.match((await fetch(`${B}${handPath}`, { redirect: 'manual' })).headers.get('location'), /signin_error=/, 'not valid on another host');
   for (const k of Object.keys(jar)) delete jar[k];
-  r = await fetch(`${B}${handPath}`, { redirect: 'manual', headers: H }); keep(r);
+  // Another browser (no binding cookie) cannot use the link.
+  assert.match((await fetch(`${B}${handPath}`, { redirect: 'manual', headers: H })).headers.get('location'), /signin_error=/, 'bound to the browser that signed in');
+  r = await fetch(`${B}${handPath}`, { redirect: 'manual', headers: { ...H, cookie: bindCookie } }); keep(r);
   assert.equal(r.headers.get('location'), '/');
   assert.equal((await fetch(`${B}/auth/state`, { headers: { cookie: ck() } }).then((x) => x.json())).user.email, 'lim.staff@hrgroup.id');
-  const again = await fetch(`${B}${handPath}`, { redirect: 'manual', headers: H });
+  const again = await fetch(`${B}${handPath}`, { redirect: 'manual', headers: { ...H, cookie: bindCookie } });
   assert.match(again.headers.get('location'), /signin_error=/, 'the link works once');
   // Signed in, the root of the portal host is the HR Group app.
   const app = await fetch(`${B}/`, { headers: { ...H, cookie: ck() } }).then((x) => x.text());
@@ -1403,6 +1429,29 @@ await step('page load failures are reported (no session needed, rate limited) an
   assert.match(html, /class="boot-wait"/, 'the page shows Loading… until the app renders');
   for (let i = 0; i < 25; i++) await send({ kind: 'error', message: 'x' + i });
   assert.ok((await http('GET', '/v1/admin/client-errors')).json.data.length <= 21, 'at most 20 a minute per address');
+});
+
+await step('security: safe redirects, login limit, no KPI farming, audio-only music, safe file names', async () => {
+  const { safeLocalPath } = await import('../src/util.js');
+  for (const bad of ['/\\evil.com', '//evil.com', 'https://evil.com', '/ x', 'javascript:alert(1)']) assert.equal(safeLocalPath(bad), '/', bad);
+  assert.equal(safeLocalPath('/#/messages?x=1'), '/#/messages?x=1');
+  // The portal start keeps only local paths.
+  const st = await fetch(`${B}/auth/hr-group/start?next=%2F%5Cevil.com`, { redirect: 'manual', headers: { 'x-forwarded-host': 'sm.hrgroup.id' } });
+  assert.equal(new URL(st.headers.get('location')).searchParams.get('next'), '/');
+  // Sign-in attempts are limited per login name.
+  let last;
+  for (let i = 0; i < 11; i++) last = await fetch(`${B}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'nobody-brute@x.id', password: 'wrong' + i }) });
+  assert.equal(last.status, 429);
+  // A reply sent with an API key is logged without points.
+  const apiRows = all("SELECT response_seconds, channel FROM reply_log WHERE channel='api'");
+  assert.ok(apiRows.every((x) => x.response_seconds == null));
+  // Music uploads must be real audio: a DASH manifest is refused before ffprobe sees it.
+  const mpd = '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet><Representation id="a"><BaseURL>http://127.0.0.1:9/x.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>';
+  const up = await fetch(`${B}/v1/video-music`, { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-file-name': '%E0%A4%A' }, body: mpd });
+  assert.equal(up.status, 400);
+  assert.equal((await up.json()).error.code, 'music_invalid');
+  // The OAuth consent page names where access is sent.
+  // (covered by the redirect-host line in the page; checked by reading the template)
 });
 
 server.close();

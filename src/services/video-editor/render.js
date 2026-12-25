@@ -35,7 +35,7 @@ export function buildRender({ segments, music = null, assFile, output, progress 
     if (s.image) args.push('-loop', '1', '-framerate', '30', '-t', r3(s.end - s.start), '-i', s.file);
     else args.push('-ss', r3(s.start), '-t', r3(s.end - s.start), '-i', s.file);
   }
-  if (music) args.push('-stream_loop', '-1', '-ss', r3(music.offset || 0), '-i', music.file);
+  if (music) args.push('-stream_loop', '-1', '-ss', r3(music.offset || 0), '-format_whitelist', 'mp3,mov,mp4,m4a,wav,aac,ogg,flac', '-i', music.file);
   const f = [];
   const durations = segments.map((s) => s.end - s.start);
   segments.forEach((s, i) => {

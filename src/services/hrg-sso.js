@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { kvGet, kvSet, run } from '../db.js';
-import { err, encrypt, decrypt } from '../util.js';
+import { err, encrypt, decrypt, safeLocalPath } from '../util.js';
 import { linkHrdUser } from './hrd.js';
 import { audit } from './audit.js';
 
@@ -105,7 +105,7 @@ export async function testHrg() {
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
 /** Returns the Keycloak URL to redirect to, and the sealed flow state for a short-lived cookie. */
-export async function beginHrg(next = '/', portalHost = null) {
+export async function beginHrg(next = '/', portalHost = null, bind = null) {
   if (!hrgEnabled()) throw err(409, 'hrg_not_configured', 'Sign in with HR Group is not set up yet.');
   const e = env(), d = await discover();
   const state = b64url(crypto.randomBytes(24)), nonce = b64url(crypto.randomBytes(24)), verifier = b64url(crypto.randomBytes(48));
@@ -113,8 +113,10 @@ export async function beginHrg(next = '/', portalHost = null) {
   const u = new URL(d.authorization_endpoint);
   for (const [k, v] of Object.entries({ response_type: 'code', client_id: e.clientId, redirect_uri: e.redirectUri, scope: SCOPE(),
     state, nonce, code_challenge: challenge, code_challenge_method: 'S256' })) u.searchParams.set(k, v);
-  const safeNext = /^\/(?!\/)[^\s]*$/.test(String(next)) ? String(next) : '/';
-  return { url: u.toString(), flow: encrypt(JSON.stringify({ state, nonce, verifier, next: safeNext, host: portalHost || null, at: Date.now() })) };
+  const safeNext = safeLocalPath(next);
+  // bind: hash of a random cookie set on the portal host, so the session
+  // hand-over only works in the browser that started this sign-in.
+  return { url: u.toString(), flow: encrypt(JSON.stringify({ state, nonce, verifier, next: safeNext, host: portalHost || null, bind: portalHost && /^[0-9a-f]{64}$/.test(String(bind || '')) ? String(bind) : null, at: Date.now() })) };
 }
 
 function decodeJwtPayload(jwt) {
@@ -131,7 +133,7 @@ export function flowHost(sealed) {
   try { return JSON.parse(decrypt(sealed)).host || null; } catch { return null; }
 }
 export function flowNext(sealed) {
-  try { const next = String(JSON.parse(decrypt(sealed)).next || '/'); return /^\/(?!\/)/.test(next) ? next : '/'; } catch { return '/'; }
+  try { return safeLocalPath(JSON.parse(decrypt(sealed)).next); } catch { return '/'; }
 }
 
 /** Completes the code flow and returns the linked LRMsmm user plus where to go next. */
@@ -180,6 +182,7 @@ export async function finishHrg({ code, state, error, error_description }, seale
   const user = linkHrdUser({
     id: hrdId != null && String(hrdId).trim() !== '' ? String(hrdId) : null,
     email: c.email,
+    emailVerified: c.email_verified === true || c.email_verified === 'true',
     name: c.name || [c.given_name, c.family_name].filter(Boolean).join(' ') || c.preferred_username,
     role: pick(c, names.role),
     branch: typeof branch === 'object' && branch ? branch : { name: branch },
@@ -200,5 +203,5 @@ export async function finishHrg({ code, state, error, error_description }, seale
     audit({ user, via: 'sso' }, 'user.role_from_sso', 'user', user.id, { email: user.email, role: 'owner' });
     user.role = 'owner';
   }
-  return { user, next: flow.next || '/', host: flow.host || null, idToken: tok.id_token };
+  return { user, next: safeLocalPath(flow.next), host: flow.host || null, bind: flow.bind || null, idToken: tok.id_token };
 }

@@ -2,7 +2,7 @@
 // Issuer, client id and redirect URI come from the server (.env HRG_*); the
 // client secret may be pasted here and is stored encrypted, never shown again.
 export function hrGroupPanel({ h, api, toast, errMsg }) {
-  const state = h('p', { class: 'muted small' }, 'Loading…');
+  const state = h('p', { class: 'muted small', style: 'overflow-wrap:anywhere' }, 'Loading…');
   const secret = h('input', { type: 'password', autocomplete: 'off', 'aria-label': 'Client secret', placeholder: 'Paste the lrmsmm client secret (leave empty to keep the saved one)' });
   const claim = (k, label) => h('label', { class: 'field' }, h('span', {}, label), h('input', { 'data-claim': k, 'aria-label': label, maxlength: 80 }));
   const claims = h('div', {}, claim('hrd_id', 'Claim: HRD user id'), claim('branch', 'Claim: branch / unit (cabang), e.g. primary_unit'), claim('unit', 'Claim: brand (Daily Dose, Limitless, Sunrise Padel), e.g. primary_brand'), claim('role', 'Claim: role (the value owner makes the person an Owner)'));

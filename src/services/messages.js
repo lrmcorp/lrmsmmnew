@@ -207,7 +207,7 @@ export function getConversation(user, convId, { limit = 100 } = {}) {
   };
 }
 
-export async function sendMessage(user, convId, text, { aiDraft = false, aiDraftText = null } = {}) {
+export async function sendMessage(user, convId, text, { aiDraft = false, aiDraftText = null, channel = 'api' } = {}) {
   text = String(text || '').trim();
   if (!text) throw err(400, 'validation_failed', "Message must not be empty.");
   const typed = text;
@@ -224,6 +224,11 @@ export async function sendMessage(user, convId, text, { aiDraft = false, aiDraft
     throw err(422, 'messaging_window_closed', "Instagram only allows replies within 7 days of the customer's last message. Reply directly in the Instagram app.", { conversation_id: c.id });
   }
   const humanAgent = since >= WINDOW_MS;
+  // Meta's Human Agent tag is for a person typing; AI connectors and API keys
+  // keep to the standard 24-hour window.
+  if (humanAgent && channel !== 'dashboard') {
+    throw err(422, 'messaging_window_closed', "Over 24 hours since the customer's last message: only a person replying in the LRMsmm dashboard can answer now.", { conversation_id: c.id });
+  }
   let r;
   try { r = await clients.instagram.sendMessage(acc.platform_user_id, c.participant_id, text, tokenOf(acc), { humanAgent }); }
   catch (e) {
@@ -244,7 +249,7 @@ export async function sendMessage(user, convId, text, { aiDraft = false, aiDraft
   // logged without a response time and earns no KPI points.
   const waiting = one(`SELECT MIN(sent_at) t FROM messages WHERE conversation_id=? AND direction='in'${lastOut ? ' AND sent_at > ?' : ''}`, ...[c.id, ...(lastOut ? [lastOut] : [])])?.t || null;
   run('INSERT OR IGNORE INTO messages(id,conversation_id,platform_message_id,direction,text,sent_at,sent_by) VALUES(?,?,?,?,?,?,?)', id('msg'), c.id, r.id, 'out', text, now(), user.id);
-  logReply({ kind: 'dm', accountId: acc.id, user: member, customer: c.participant_username, sourceId: c.id, inboundAt: waiting, text, aiDraft });
+  logReply({ kind: 'dm', accountId: acc.id, user: member, customer: c.participant_username, sourceId: c.id, inboundAt: waiting, text, aiDraft, channel });
   // Learning: what the customer wrote, what staff sent, and the AI draft if any.
   if (waiting) {
     const asked = all("SELECT text FROM messages WHERE conversation_id=? AND direction='in' AND sent_at >= ? ORDER BY sent_at", c.id, waiting).map((m) => m.text).filter(Boolean).join('\n');
