@@ -56,6 +56,57 @@ def compose(image, *args, teammates=None):
           '-f', str(ROOT / 'compose.yml'), *profile, *args], env=env, timeout=180)
 
 
+KEEP_BACKUPS = 3
+KEEP_FAILED = 1
+
+
+def prune_backups(root=None):
+    """Keep the newest few backups and failed-data snapshots; delete older ones.
+
+    Backups are named by UTC timestamp, so name order is age order. Without
+    this every deploy left a full copy of data/ behind and the shared disk
+    filled up.
+    """
+    root = root or ROOT
+    removed = []
+    groups = [(sorted((p for p in (root / 'backups').iterdir() if p.is_dir()), key=lambda p: p.name) if (root / 'backups').is_dir() else [], KEEP_BACKUPS),
+              (sorted((p for p in root.iterdir() if p.is_dir() and p.name.startswith('failed-data-')), key=lambda p: p.name), KEEP_FAILED)]
+    for items, keep in groups:
+        for old in items[:-keep] if keep else items:
+            shutil.rmtree(old, ignore_errors=True)
+            removed.append(old.name)
+    return removed
+
+
+def prune_images(keep):
+    """Remove this application's images except the ones in `keep`.
+
+    Only ghcr.io/lrmcorp/lrmsmmnew and its plans bridge are touched; Docker
+    refuses to remove an image a container still uses. Never a global prune.
+    """
+    keep_ids = set()
+    for ref in [k for k in keep if k]:
+        try:
+            out = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], text=True, capture_output=True, timeout=30)
+            if out.returncode == 0:
+                keep_ids.add(out.stdout.strip())
+        except Exception:
+            pass
+    removed = []
+    for repo in (IMAGE, TEAMMATES_IMAGE):
+        try:
+            out = subprocess.run(['docker', 'images', '--no-trunc', '--format', '{{.ID}}', repo], text=True, capture_output=True, timeout=30)
+        except Exception:
+            continue
+        for image_id in sorted(set(out.stdout.split())):
+            if image_id in keep_ids:
+                continue
+            res = subprocess.run(['docker', 'image', 'rm', image_id], text=True, capture_output=True, timeout=120)
+            if res.returncode == 0:
+                removed.append(image_id[:19])
+    return removed
+
+
 def deploy(payload):
     image = image_ref(payload.get('image'))
     teammates = teammates_ref(payload.get('teammates_image'))
@@ -77,6 +128,10 @@ def deploy(payload):
     current_teammates = ROOT / 'current-teammates-image'
     previous_teammates = teammates_ref(current_teammates.read_text().strip()) if current_teammates.exists() else None
     backup = ROOT / 'backups' / (time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-' + str(os.getpid()))
+    # Make room first: old backups go before the free-space check.
+    pruned = prune_backups()
+    if pruned:
+        print('Removed old backups: ' + ', '.join(pruned), flush=True)
     required = sum(p.stat().st_size for p in (ROOT / 'data').rglob('*') if p.is_file())
     if shutil.disk_usage(ROOT).free < required + 512 * 1024**2:
         raise RuntimeError('Insufficient free space for an application backup')
@@ -116,6 +171,14 @@ def deploy(payload):
         temporary.write_text(teammates + '\n')
         temporary.replace(current_teammates)
     print('Deployed ' + image + ((' with ' + teammates) if teammates else ''), flush=True)
+    # Keep the running release and the one before it (for a rollback); drop older images.
+    try:
+        gone = prune_images([image, previous, teammates, previous_teammates])
+        if gone:
+            print('Removed old application images: ' + ', '.join(gone), flush=True)
+        prune_backups()
+    except Exception as error:
+        print('Cleanup skipped: ' + str(error), flush=True)
 
 
 def main():

@@ -38,6 +38,35 @@ export function verifyPassword(pw, stored) {
   return ref.length === k.length && crypto.timingSafeEqual(ref, k);
 }
 
+// Off the main thread: a burst of logins must not stall the whole server.
+const scryptAsync = (pw, salt) => new Promise((resolve, reject) => crypto.scrypt(pw, salt, 64, { N: 16384, r: 8, p: 1 }, (e, k) => (e ? reject(e) : resolve(k))));
+const DUMMY_SALT = crypto.randomBytes(16);
+export async function verifyPasswordAsync(pw, stored) {
+  const [alg, salt, key] = String(stored || '').split('$');
+  // Unknown users and HRD-only accounts still cost one scrypt, so response
+  // time does not reveal which emails exist.
+  if (alg !== 'scrypt' || !salt || !key) { await scryptAsync(String(pw || ''), DUMMY_SALT); return false; }
+  const k = await scryptAsync(String(pw || ''), Buffer.from(salt, 'base64url'));
+  const ref = Buffer.from(key, 'base64url');
+  return ref.length === k.length && crypto.timingSafeEqual(ref, k);
+}
+
+/**
+ * A same-site path to redirect to after sign-in, or the fallback. Rejects
+ * anything a browser could read as another site: "//x", "/\x", control
+ * characters, whitespace, or a different origin once parsed.
+ */
+export function safeLocalPath(next, fallback = '/') {
+  const s = String(next ?? '');
+  if (!s.startsWith('/') || s.startsWith('//') || /[\\\s\x00-\x1f\x7f]/.test(s)) return fallback;
+  try {
+    const base = 'https://lrmsmm.invalid';
+    const u = new URL(s, base);
+    if (u.origin !== base) return fallback;
+    return u.pathname + u.search + u.hash;
+  } catch { return fallback; }
+}
+
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const parseJSON = (s, fallback) => { try { return s == null ? fallback : JSON.parse(s); } catch { return fallback; } };

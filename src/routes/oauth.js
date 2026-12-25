@@ -82,6 +82,7 @@ oauth.get('/oauth/authorize', (req, res, next) => {
 <body class="center-page"><form class="card consent" method="post" action="/oauth/authorize">
 <div class="brand">LRM<span>smm</span></div>
 <h1>${esc(client.name)} ingin mengakses LRMsmm</h1>
+<p class="consent-dest">Akses dikirim ke <b>${esc((() => { try { return new URL(req.query.redirect_uri).host; } catch { return '?'; } })())}</b>. Nama aplikasi di atas ditulis sendiri oleh aplikasinya; izinkan hanya bila alamat ini Anda kenal (misalnya claude.ai atau chatgpt.com).</p>
 <p class="muted">Masuk sebagai <b>${esc(user.email)}</b>. Aplikasi ini akan bisa memakai akun Instagram & Threads yang terhubung di LRMsmm.</p>
 ${hidden}<input type="hidden" name="csrf" value="${csrf}">
 <label class="opt"><input type="radio" name="scope" value="read" ${wantWrite ? '' : 'checked'}><span><b>Baca saja</b><br><small>Lihat akun, post, komentar, statistik</small></span></label>

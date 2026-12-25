@@ -3,7 +3,7 @@
 // to another account. The file is looked up on the server, so a repost always
 // comes from Instagram itself, never an arbitrary URL. Instagram's CDN links
 // expire with the Story, so mentions older than 24 hours are not offered.
-import { all, one } from '../db.js';
+import { all, one, kvGet, kvSet } from '../db.js';
 import { err, parseJSON } from '../util.js';
 import { getAccount } from './accounts.js';
 import { assertAccount, scopeSql } from './scope.js';
@@ -11,6 +11,13 @@ import { createPost } from './posts.js';
 import * as media from './media.js';
 
 const DAY = 864e5;
+// One repost per customer Story mention, whoever presses the button.
+const srcKey = (source) => `story-repost-src:${String(source?.message_id || '')}:${Number(source?.index) || 0}`;
+function existingRepost(source) {
+  const postId = kvGet(srcKey(source));
+  const p = postId && one('SELECT id, status FROM posts WHERE id=?', postId);
+  return p && !['cancelled', 'failed'].includes(p.status) ? p.id : null;
+}
 
 export function listMentions(user, { account_id } = {}) {
   if (account_id) assertAccount(user, account_id);
@@ -24,6 +31,7 @@ export function listMentions(user, { account_id } = {}) {
     source: { type: 'mention', message_id: r.id, index: i },
     account_id: r.account_id, account_username: r.account_username, customer: r.customer,
     url: a.url, received_at: r.sent_at, expires_at: new Date(Date.parse(r.sent_at) + DAY).toISOString(),
+    reposted_post_id: existingRepost({ message_id: r.id, index: i }),
   })));
 }
 
@@ -44,11 +52,17 @@ async function sourceUrl(user, source) {
 export async function repostStory(user, body = {}) {
   if (typeof body.request_id !== 'string' || !body.request_id || body.request_id.length > 100) throw err(400, 'validation_failed', 'request_id is required.');
   const replay = one('SELECT id FROM posts WHERE created_by=? AND idempotency_key=?', user.id, 'story-repost-' + body.request_id);
-  if (replay) return { post_id: replay.id, replayed: true };
+  if (replay) {
+    // A replayed request_id must carry the same Story it was first used for.
+    if (kvGet(`story-repost-req:${replay.id}`) !== srcKey(body.source)) throw err(409, 'idempotency_conflict', 'This request_id was already used for another Story.');
+    return { post_id: replay.id, replayed: true };
+  }
   const { url, from } = await sourceUrl(user, body.source);
   // The target is always the mentioned account; any other account is refused.
   const asked = Array.isArray(body.account_ids) ? [...new Set(body.account_ids.map(String))] : [];
   if (asked.some((id) => id !== from)) throw err(400, 'repost_other_account', "A customer's Story can only be reposted to the account it mentions.");
+  const already = existingRepost(body.source);
+  if (already) throw err(409, 'already_reposted', 'This Story has already been reposted.', { post_id: already });
   if (getAccount(from).platform !== 'instagram') throw err(400, 'validation_failed', 'Stories can only be reposted to Instagram accounts.');
   let m;
   try { m = await media.fromUrl(user.id, url, { in_library: false, original_name: 'story-repost' }); }
@@ -60,5 +74,7 @@ export async function repostStory(user, body = {}) {
   }
   const { post } = createPost(user, { content: '', media_ids: [m.id], targets: [{ account_id: from, options: { format: 'story' } }] },
     { source: 'dashboard', idempotencyKey: 'story-repost-' + body.request_id });
+  kvSet(srcKey(body.source), post.id);
+  kvSet(`story-repost-req:${post.id}`, srcKey(body.source));
   return { post_id: post.id, account_id: from, replayed: false, media: media.publicMedia(m) };
 }

@@ -54,6 +54,7 @@ api.use(authenticate, (req, res, next) => {
   if (b.n > LIMIT) return next(err(429, 'rate_limited', "Too many requests. Try again shortly."));
   next();
 });
+const safeDecode = (v) => { try { return decodeURIComponent(v); } catch { return String(v); } };
 const sessionOnly = (req, _res, next) => (req.auth.via === 'session' ? next() : next(err(403, 'forbidden', "This endpoint is only available from the dashboard.")));
 const W = requireWrite;
 const U = (req) => req.auth.user;
@@ -360,7 +361,7 @@ api.post('/video-jobs/:id/retry', sessionOnly, (req, res) => { const job = video
 api.delete('/video-jobs/:id', sessionOnly, (req, res) => { videoEditor.deleteJob(U(req), req.params.id); audit(req.auth, 'video.delete', 'video_job', req.params.id); res.status(204).end(); });
 api.get('/video-music', sessionOnly, (req, res) => res.json({ data: videoEditor.listMusic(U(req)) }));
 api.post('/video-music', sessionOnly, express.raw({ type: () => true, limit: '31mb' }), async (req, res) => {
-  const track = await videoEditor.saveMusic(U(req), req.body, decodeURIComponent(String(req.get('x-file-name') || 'music')));
+  const track = await videoEditor.saveMusic(U(req), req.body, safeDecode(String(req.get('x-file-name') || 'music')));
   audit(req.auth, 'video.music.upload', 'video_music', track.id);
   res.status(201).json(track);
 });
@@ -392,7 +393,7 @@ api.post('/media/drive/import', W, async (req, res) => {
 api.post('/media/from-url', W, async (req, res) => res.status(201).json(await media.fromUrl(U(req).id, req.body?.url, req.body || {})));
 api.post('/media/upload', W, raw, async (req, res) => {
   const inLib = req.query.in_library !== 'false';
-  res.status(201).json(await media.saveBuffer(U(req).id, req.body, { originalName: req.get('X-File-Name') ? decodeURIComponent(req.get('X-File-Name')) : null, inLibrary: inLib, alt_text: req.query.alt_text }));
+  res.status(201).json(await media.saveBuffer(U(req).id, req.body, { originalName: req.get('X-File-Name') ? safeDecode(req.get('X-File-Name')) : null, inLibrary: inLib, alt_text: req.query.alt_text }));
 });
 api.get('/media/usage', (_req, res) => res.json(media.usage()));
 api.post('/media/uploads', W, (req, res) => res.status(201).json(media.createUpload(U(req).id, req.body || {})));
@@ -417,7 +418,7 @@ api.post('/comments/sync', W, async (req, res) => {
 });
 const draftText = (b) => (typeof b?.ai_draft_text === 'string' && b.ai_draft_text.trim() ? b.ai_draft_text.slice(0, 2000) : null);
 api.post('/comments/:id/reply', W, async (req, res) => {
-  const r = await eng.replyToComment(req.params.id, req.body?.message, U(req), { aiDraftText: draftText(req.body) });
+  const r = await eng.replyToComment(req.params.id, req.body?.message, U(req), { aiDraftText: draftText(req.body), channel: req.auth.via === 'session' ? 'dashboard' : 'api' });
   audit(req.auth, 'comment.reply', 'comment', req.params.id, { text: String(req.body?.message).slice(0, 200) });
   res.json(r);
 });
@@ -432,7 +433,7 @@ api.patch('/comments/:id', W, (req, res) => res.json(eng.setCommentStatus(req.pa
 api.get('/conversations', (req, res) => res.json(msgs.listConversations(U(req), req.query)));
 api.get('/conversations/:id', (req, res) => res.json(msgs.getConversation(U(req), req.params.id, req.query)));
 api.post('/conversations/:id/messages', W, async (req, res) => {
-  const r = await msgs.sendMessage(U(req), req.params.id, req.body?.text, { aiDraftText: draftText(req.body) });
+  const r = await msgs.sendMessage(U(req), req.params.id, req.body?.text, { aiDraftText: draftText(req.body), channel: req.auth.via === 'session' ? 'dashboard' : 'api' });
   audit(req.auth, 'message.send', 'conversation', req.params.id, { to: `@${r.participant.username}`, text: String(req.body?.text).slice(0, 200) });
   res.status(201).json(r);
 });
@@ -628,7 +629,7 @@ api.delete('/admin/hrd-kpi/secret', sessionOnly, requireOwner, (req, res) => {
 
 // Instagram Story reposts (Owners, Representatives and Admins, for their accounts).
 api.get('/stories/mentions', sessionOnly, (req, res) => res.json({ data: stories.listMentions(U(req), { account_id: req.query.account_id }) }));
-api.post('/stories/repost', sessionOnly, W, async (req, res) => res.status(201).json(await stories.repostStory(U(req), req.body || {})));
+api.post('/stories/repost', sessionOnly, W, async (req, res) => { const r = await stories.repostStory(U(req), req.body || {}); audit(req.auth, 'story.repost', 'post', r.post_id); if (!r.replayed) kick(); res.status(201).json(r); });
 api.get('/reply-log', sessionOnly, requireOwner, (req, res) => res.json(listReplies(U(req), req.query || {})));
 api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats, verify_token: verifyTokenInfo() }));
 api.put('/admin/webhooks/verify-token', W, requireOwner, (req, res) => {

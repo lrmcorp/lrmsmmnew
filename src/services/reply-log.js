@@ -14,11 +14,14 @@ export const KPI_TIERS = [
 ];
 export const kpiPoints = (seconds) => seconds == null ? 0 : (KPI_TIERS.find((t) => seconds <= t.maxSeconds)?.points ?? 0);
 
-export function logReply({ kind, accountId, user, customer, sourceId, inboundAt, text, aiDraft = false }) {
+export function logReply({ kind, accountId, user, customer, sourceId, inboundAt, text, aiDraft = false, channel = 'api' }) {
   const repliedAt = now();
-  const seconds = inboundAt ? Math.max(0, Math.round((Date.parse(repliedAt) - Date.parse(inboundAt)) / 1000)) : null;
-  run('INSERT INTO reply_log(id,kind,account_id,user_id,user_name,user_branch,customer,source_id,inbound_at,replied_at,response_seconds,text,ai_draft) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    id('rl'), kind, accountId, user?.id || null, user?.name || user?.email || null, user?.branch || null, customer || null, sourceId || null, inboundAt || null, repliedAt, Number.isFinite(seconds) ? seconds : null, String(text || '').slice(0, 2000), aiDraft ? 1 : 0);
+  // KPI points are for a person answering in the dashboard. A reply sent by an
+  // AI connector (MCP) or an API key is logged without a response time.
+  const scored = channel === 'dashboard';
+  const seconds = inboundAt && scored ? Math.max(0, Math.round((Date.parse(repliedAt) - Date.parse(inboundAt)) / 1000)) : null;
+  run('INSERT INTO reply_log(id,kind,account_id,user_id,user_name,user_branch,customer,source_id,inbound_at,replied_at,response_seconds,text,ai_draft,channel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id('rl'), kind, accountId, user?.id || null, user?.name || user?.email || null, user?.branch || null, customer || null, sourceId || null, inboundAt || null, repliedAt, Number.isFinite(seconds) ? seconds : null, String(text || '').slice(0, 2000), aiDraft ? 1 : 0, ['dashboard', 'mcp', 'api'].includes(channel) ? channel : 'api');
 }
 
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2); };

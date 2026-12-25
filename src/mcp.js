@@ -115,9 +115,9 @@ function buildServer(auth) {
       return { draft, compose_url: draft.compose_url, note: "Draft saved. Nothing has been published or scheduled. Open compose_url for final approval." };
     }));
     s.registerTool('send_message', { title: 'Reply to Instagram message', description: 'Reply to DMs only after the user approves the text and destination account.', inputSchema: { conversation_id: z.string(), text: z.string().min(1).max(1000) }, annotations: W },
-      wrap(async ({ conversation_id, text }) => { const result = await msgs.sendMessage(user, conversation_id, text); audit(auth, 'message.send', 'conversation', conversation_id, { text: text.slice(0,200) }); return result; }));
+      wrap(async ({ conversation_id, text }) => { const result = await msgs.sendMessage(user, conversation_id, text, { channel: 'mcp' }); audit(auth, 'message.send', 'conversation', conversation_id, { text: text.slice(0,200) }); return result; }));
     s.registerTool('reply_to_comment', { title: 'Reply to comment', description: 'Reply to a comment after user confirmation.', inputSchema: { comment_id: z.string(), message: z.string().min(1) }, annotations: W },
-      wrap(async ({ comment_id, message }) => { const result = await eng.replyToComment(comment_id, message, user); audit(auth, 'comment.reply', 'comment', comment_id, { text: message.slice(0,200) }); return result; }));
+      wrap(async ({ comment_id, message }) => { const result = await eng.replyToComment(comment_id, message, user, { channel: 'mcp' }); audit(auth, 'comment.reply', 'comment', comment_id, { text: message.slice(0,200) }); return result; }));
     return s;
   }
   s.registerTool('create_post', {
@@ -163,7 +163,7 @@ function buildServer(auth) {
     annotations: W,
   }, wrap(({ url, alt_text, save_to_library }) => media.fromUrl(uid, url, { alt_text, in_library: save_to_library ?? true })));
   s.registerTool('reply_to_comment', { title: 'Reply to comment', description: 'Reply to a comment as the account owner. You MUST confirm the reply text with the user first.', inputSchema: { comment_id: z.string(), message: z.string().min(1) }, annotations: W },
-    wrap(async ({ comment_id, message }) => { const r = await eng.replyToComment(comment_id, message, user); audit(auth, 'comment.reply', 'comment', comment_id, { text: message.slice(0, 200) }); return r; }));
+    wrap(async ({ comment_id, message }) => { const r = await eng.replyToComment(comment_id, message, user, { channel: 'mcp' }); audit(auth, 'comment.reply', 'comment', comment_id, { text: message.slice(0, 200) }); return r; }));
   s.registerTool('hide_comment', { title: 'Hide comment', description: 'Hide (hidden=true) or unhide (hidden=false) a comment.', inputSchema: { comment_id: z.string(), hidden: z.boolean().default(true) }, annotations: W },
     wrap(async ({ comment_id, hidden }) => { const r = await eng.hideComment(comment_id, hidden, user); audit(auth, hidden ? 'comment.hide' : 'comment.unhide', 'comment', comment_id); return r; }));
   s.registerTool('set_comment_status', {
@@ -173,7 +173,7 @@ function buildServer(auth) {
   s.registerTool('send_message', {
     title: 'Send DM', description: 'Reply to an Instagram DM as the account owner. You MUST show the text to the user and obtain confirmation first. Replies are only allowed within 24 hours of the customer’s last message.',
     inputSchema: { conversation_id: z.string(), text: z.string().min(1).max(1000) }, annotations: W,
-  }, wrap(async ({ conversation_id, text }) => { const r = await msgs.sendMessage(user, conversation_id, text); audit(auth, 'message.send', 'conversation', conversation_id, { text: text.slice(0, 200) }); return r; }));
+  }, wrap(async ({ conversation_id, text }) => { const r = await msgs.sendMessage(user, conversation_id, text, { channel: 'mcp' }); audit(auth, 'message.send', 'conversation', conversation_id, { text: text.slice(0, 200) }); return r; }));
   s.registerTool('set_conversation_status', {
     title: 'Set conversation status', description: 'Mark a conversation as done or reopen it (open), only in the LRMsmm inbox.',
     inputSchema: { conversation_id: z.string(), status: z.enum(['open', 'done']) }, annotations: { ...W, openWorldHint: false },

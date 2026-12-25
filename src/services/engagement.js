@@ -120,7 +120,7 @@ function getComment(cid, user) {
   return c;
 }
 
-export async function replyToComment(cid, message, user, { aiDraft = false, aiDraftText = null } = {}) {
+export async function replyToComment(cid, message, user, { aiDraft = false, aiDraftText = null, channel = 'api' } = {}) {
   if (!message || !String(message).trim()) throw err(400, 'validation_failed', "Reply text is required.");
   const typed = String(message).trim();
   if (aiDraftText) aiDraft = true;
@@ -142,8 +142,10 @@ export async function replyToComment(cid, message, user, { aiDraft = false, aiDr
        VALUES(?,?,?,?,?,?,?,?,?,?,1,'replied')`, id('c'), acc.id, c.target_id, c.platform, String(r.id), c.platform_media_id, c.platform_comment_id, acc.username, message, now());
   run("UPDATE comments SET reply_status='replied' WHERE id=?", c.id);
   // Only the first reply to a comment ends the customer's wait.
-  const firstReply = !one("SELECT 1 FROM reply_log WHERE kind='comment' AND source_id=?", c.id);
-  logReply({ kind: 'comment', accountId: acc.id, user: member || user, customer: c.username, sourceId: c.id, inboundAt: firstReply ? c.commented_at : null, text: message, aiDraft });
+  // A comment our own account wrote (including a reply sent from here) ends no
+  // customer's wait: replying to it earns nothing.
+  const firstReply = !c.from_self && !one("SELECT 1 FROM reply_log WHERE kind='comment' AND source_id=?", c.id);
+  logReply({ kind: 'comment', accountId: acc.id, user: member || user, customer: c.username, sourceId: c.id, inboundAt: firstReply ? c.commented_at : null, text: message, aiDraft, channel });
   if (member && firstReply) recordLearning({ accountId: acc.id, kind: 'comment', customerText: c.text, aiDraft: aiDraftText, finalText: typed, userId: member.id });
   return { ok: true, reply_id: String(r.id), comment: publicComment(one('SELECT * FROM comments WHERE id=?', c.id)) };
 }

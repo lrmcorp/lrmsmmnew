@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { one, kvGet } from './db.js';
 import { ApiError, err, encrypt, decrypt } from './util.js';
-import { checkLogin, startSession, endSession, sessionUser, createUser, userCount, publicUser, revokeAllMachineAccess } from './auth.js';
-import { hashPassword, verifyPassword } from './util.js';
+import { checkLogin, checkLoginAsync, assertLoginAllowed, noteLoginFailure, clearLoginFailures, startSession, endSession, sessionUser, createUser, userCount, publicUser, revokeAllMachineAccess } from './auth.js';
+import { hashPassword, verifyPassword, safeLocalPath } from './util.js';
 import { run } from './db.js';
 import { api } from './routes/api.js';
 import { oauth } from './routes/oauth.js';
@@ -98,12 +98,19 @@ auth.post('/register', (req, res) => {
 // with their HRD account. The HRD password is passed through, never stored.
 auth.post('/login', async (req, res) => {
   const login = req.body?.email ?? req.body?.login, password = req.body?.password;
+  assertLoginAllowed(req.ip, login);
   let u;
-  try { u = checkLogin(login, password); }
-  catch (e) {
-    if (e.code !== 'invalid_credentials' || !hrdEnabled()) throw e;
-    u = await hrdLogin(login, password);
+  try {
+    try { u = await checkLoginAsync(login, password); }
+    catch (e) {
+      if (e.code !== 'invalid_credentials' || !hrdEnabled()) throw e;
+      u = await hrdLogin(login, password);
+    }
+  } catch (e) {
+    if (e.status === 401 || e.code === 'invalid_credentials' || e.code === 'hrd_invalid_credentials') noteLoginFailure(req.ip, login);
+    throw e;
   }
+  clearLoginFailures(req.ip, login);
   startSession(res, req, u.id);
   res.json({ user: publicUser(u) });
 });
@@ -125,14 +132,19 @@ const onPortalHost = (req) => isPortalHost(req.hostname) && String(req.hostname)
 const portalOrigin = (host) => `https://${host}`;
 const portalCookie = () => ({ sameSite: 'lax', secure: config.publicUrl.startsWith('https'), path: '/', maxAge: 365 * 864e5 });
 const handoffSeen = new Map();
+// Random value kept in a cookie on the portal host; only its hash travels.
+const HRG_BIND = 'lrmsmm_hrg_bind';
+const bindHash = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 auth.get('/hr-group/start', async (req, res) => {
   if (onPortalHost(req)) {
     res.cookie(PORTAL_COOKIE, 'hr', portalCookie());
-    const q = new URLSearchParams({ next: /^\/(?!\/)/.test(String(req.query.next || '')) ? String(req.query.next) : '/', portal: req.hostname });
+    const bind = crypto.randomBytes(24).toString('base64url');
+    res.cookie(HRG_BIND, bind, { ...hrgCookie, maxAge: 30 * 60_000 });
+    const q = new URLSearchParams({ next: safeLocalPath(req.query.next), portal: req.hostname, bind: bindHash(bind) });
     return res.redirect(302, `${config.publicUrl}/auth/hr-group/start?${q}`);
   }
   const host = isPortalHost(req.query.portal) ? String(req.query.portal).toLowerCase() : null;
-  const { url, flow } = await beginHrg(req.query.next, host);
+  const { url, flow } = await beginHrg(req.query.next, host, req.query.bind);
   res.cookie(flowCookieName(new URL(url).searchParams.get('state')), flow, hrgCookie);
   res.redirect(302, url);
 });
@@ -140,6 +152,8 @@ auth.get('/hr-group/start', async (req, res) => {
 // opens the HR Group username and password form again.
 const HRG_IDT = 'lrmsmm_hrg_idt';
 auth.get('/hr-group/logout', async (req, res) => {
+  // A link on another site must not sign people out (GET from a cross-site page).
+  if (req.get('sec-fetch-site') === 'cross-site') return res.redirect(302, onPortalHost(req) ? '/' : PORTAL_PATH);
   endSession(req, res);
   let hint = null;
   try { hint = req.cookies?.[HRG_IDT] ? decrypt(req.cookies[HRG_IDT]) : null; } catch { hint = null; }
@@ -160,15 +174,18 @@ auth.get('/hr-group/handoff', (req, res) => {
   try { t = JSON.parse(decrypt(String(req.query.t || ''))); } catch { t = null; }
   const now = Date.now();
   for (const [k, exp] of handoffSeen) if (exp < now) handoffSeen.delete(k);
-  const user = t && t.k === 'hrg_handoff' && t.exp > now && !handoffSeen.has(t.n)
+  // The link only works in the browser that started the sign-in (bind cookie).
+  const bound = t?.bind && req.cookies?.[HRG_BIND] && crypto.timingSafeEqual(Buffer.from(bindHash(req.cookies[HRG_BIND])), Buffer.from(String(t.bind).padEnd(64, '0').slice(0, 64)));
+  const user = t && t.k === 'hrg_handoff' && t.exp > now && !handoffSeen.has(t.n) && bound
     && String(t.host || '').toLowerCase() === String(req.hostname).toLowerCase()
     ? one('SELECT * FROM users WHERE id=?', t.uid) : null;
+  res.clearCookie(HRG_BIND, { path: '/' });
   if (!user) return res.redirect(302, '/?signin_error=' + encodeURIComponent('The sign-in link expired. Sign in again.'));
   handoffSeen.set(t.n, t.exp);
   startSession(res, req, user.id);
   if (t.idt) res.cookie(HRG_IDT, encrypt(t.idt), { ...hrgCookie, maxAge: 30 * 864e5 });
   res.cookie(PORTAL_COOKIE, 'hr', portalCookie());
-  res.redirect(302, /^\/(?!\/)/.test(String(t.next || '')) ? t.next : '/');
+  res.redirect(302, safeLocalPath(t.next));
 });
 app.get(HRG_CALLBACK, async (req, res) => {
   const name = flowCookieName(req.query.state);
@@ -176,11 +193,11 @@ app.get(HRG_CALLBACK, async (req, res) => {
   res.clearCookie(name, { path: '/' });
   res.clearCookie(HRG_FLOW, { path: '/' });
   try {
-    const { user, next, host, idToken } = await finishHrg(req.query, sealed);
+    const { user, next, host, bind, idToken } = await finishHrg(req.query, sealed);
     if (host && isPortalHost(host)) {
       audit({ user, via: 'session' }, 'auth.hr_group_login', 'user', user.id, { host });
       res.clearCookie(HRG_RETRY, { path: '/' });
-      const t = encrypt(JSON.stringify({ k: 'hrg_handoff', uid: user.id, host, next, idt: idToken || null,
+      const t = encrypt(JSON.stringify({ k: 'hrg_handoff', uid: user.id, host, next, bind, idt: idToken || null,
         n: crypto.randomBytes(16).toString('hex'), exp: Date.now() + 2 * 60_000 }));
       return res.redirect(302, `${portalOrigin(host)}/auth/hr-group/handoff?t=${encodeURIComponent(t)}`);
     }
@@ -299,9 +316,9 @@ app.get([PORTAL_PATH, PORTAL_PATH + '/', '/', '/index.html'], (req, res) => {
   res.set('Cache-Control', 'no-cache, must-revalidate');
   res.type('html').send(versionedShell()
     .replace('<html lang="en">', '<html lang="en" data-portal="hr">')
-    .replace(/<title>[^<]*<\/title>/, `<title>${escHtml(p.name)} · Social Media</title>`)
-    .replace(/href="\/brand\/favicon\.png"/g, `href="${escHtml(p.icon_url)}"`)
-    .replace('<meta name="theme-color" content="#ffffff">', `<meta name="theme-color" content="${escHtml(p.color)}">`));
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${escHtml(p.name)} · Social Media</title>`)
+    .replace(/href="\/brand\/favicon\.png"/g, () => `href="${escHtml(p.icon_url)}"`)
+    .replace('<meta name="theme-color" content="#ffffff">', () => `<meta name="theme-color" content="${escHtml(p.color)}">`));
 });
 app.get('/portal/hr', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.json(hrPortal()); });
 app.get('/portal/hr/logo', (_req, res) => {

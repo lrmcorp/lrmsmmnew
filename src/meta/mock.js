@@ -227,7 +227,8 @@ export function mockRouter() {
     });
     r.post(`${base}/:id/replies`, (req, res) => {
       const u = auth(req, res); if (!u) return;
-      const c = state.comments.get(req.params.id);
+      // A reply to one of our own replies goes into the same thread (Threads allows it).
+      const c = state.comments.get(req.params.id) || [...state.comments.values()].find((x) => x.replies.some((r2) => r2.id === req.params.id));
       if (!c) return metaError(res, 100, 'Comment not found');
       const nid = rid(); c.replies.push({ id: nid, text: req.body.message, username: u, own: true });
       res.json({ id: nid });

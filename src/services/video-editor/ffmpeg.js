@@ -39,9 +39,12 @@ export function runFfmpeg(args, { bin = 'ffmpeg', signal, onProgress, timeoutMs 
   });
 }
 
+// Local media containers only; never playlist/manifest demuxers that fetch URLs.
+export const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,aac,ogg,flac,matroska,webm,image2,png_pipe,jpeg_pipe';
+
 /** Duration, size, rotation and whether a file has audio/video. */
 export async function probe(file, { signal } = {}) {
-  const { stdout } = await runFfmpeg(['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate:stream_side_data=rotation:stream_tags=rotate', '-of', 'json', file], { bin: 'ffprobe', signal, timeoutMs: 60_000 });
+  const { stdout } = await runFfmpeg(['-v', 'error', '-format_whitelist', FORMATS, '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate:stream_side_data=rotation:stream_tags=rotate', '-of', 'json', file], { bin: 'ffprobe', signal, timeoutMs: 60_000 });
   let j;
   try { j = JSON.parse(stdout); } catch { throw err(400, 'video_unreadable', 'The file could not be read as audio or video.'); }
   const video = (j.streams || []).find((s) => s.codec_type === 'video');

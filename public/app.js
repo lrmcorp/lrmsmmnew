@@ -291,6 +291,8 @@ const errMsg=e=>{
   if(e.code==='invalid_credentials')return t('login.error.generic');
   if(e.code&&/^(provider_|story_|generator_|plans?_)/.test(e.code)&&e.message)return e.message;
   if(e.status&&e.status<500&&e.code&&e.message)return e.message;
+  // Meta's own reason helps more than a fixed line (e.g. a refused DM send).
+  if(e.code==='platform_error'&&e.message)return `${ERR.platform_error}: ${e.message}`;
   if(e.code&&ERR[e.code])return ERR[e.code];
   if(e.code==='provider_key_missing')return t('gen.ready.key.missing',{provider:'AI'});
   if(e.status>=500)return `The server could not complete the request (HTTP ${e.status}). Please retry or check application health.`;
@@ -393,7 +395,8 @@ async function askCost(title, agents) {
 }
 const ROLE = {
   owner: 'Owner',
-  rep: 'Representative'
+  rep: 'Representative',
+  chat_admin: 'Admin'
 };
 let accountsCache=null,accountsPending=null,accountsRevision=0;
 async function loadAccounts(force=false) {
@@ -665,7 +668,7 @@ function shell(active, content, ownCleanup = null) {
     onclick: () => {
       modal(t('nav.settings'), h('div', {
         class: 'user-menu'
-      }, h('a', {
+      }, state.user?.role === 'chat_admin' ? null : h('a', {
         class: 'btn',
         href: '#/settings',
         onclick: e => e.currentTarget.closest('dialog').close()
@@ -2599,7 +2602,11 @@ async function pageContentDrafts() {
 // Reply Audit (Owner): who replied to which customer and how fast.
 async function pageStories() {
   const accounts = await loadAccounts();
-  return shell('/stories', h('div', {}, pagehead('Story reposts', 'Repost customer Stories that mention your accounts, on the account they mention.'), storiesPage({ h, api, errMsg, accounts, modal, toast })));
+  // Shared Company -> Accounts scope, like Messages and Comments.
+  let reload = () => {};
+  const scope = ui.scopeBar({ page: 'stories', onChange: () => reload() });
+  const page = storiesPage({ h, api, errMsg, accounts, modal, toast, inScope: scope.inScope, onReload: (fn) => { reload = fn; } });
+  return shell('/stories', h('div', {}, pagehead('Story reposts', 'Repost customer Stories that mention your accounts, on the account they mention.'), scope.element, page));
 }
 async function pageReplyAudit() {
   if (!isOwner()) return shell('/reply-audit', h('div', {}, h('p', {}, 'This page is available to Owners.')));
@@ -3824,7 +3831,7 @@ async function pageInbox() {
       label: 'Per post'
     }, {
       id: 'latest',
-      label: 'Terbaru'
+      label: 'Latest'
     }, {
       id: 'account',
       label: 'By account'
@@ -4363,7 +4370,7 @@ async function pageMessages(convId) {
     }, t("ui.copy.0325")));
     customer.replaceChildren(h('h3', {}, c.participant.name || '@' + c.participant.username), h('p', {
       class: 'small muted'
-    }, 'Melalui @' + c.account_username), h('p', {
+    }, 'Via @' + c.account_username), h('p', {
       class: 'small muted'
     }, 'Customer messages are shown as written. Replies are open for 24 hours after the latest incoming message, and up to 7 days as a human agent reply.'));
     threadEl.querySelector('.dm-head')?.append(countdown);

@@ -64,7 +64,22 @@ export function linkHrdUser(profile) {
   if (profile.active === false) throw err(403, 'hrd_inactive', 'Your HRD account is inactive. Contact HR.');
   const email = String(profile.email).trim().toLowerCase();
   const hrdId = profile.id != null && String(profile.id).trim() !== '' ? String(profile.id) : null;
-  let u = (hrdId && one('SELECT * FROM users WHERE hrd_user_id=?', hrdId)) || one('SELECT * FROM users WHERE email=?', email);
+  let u = hrdId && one('SELECT * FROM users WHERE hrd_user_id=?', hrdId);
+  if (!u) {
+    const byEmail = one('SELECT * FROM users WHERE email=?', email);
+    if (byEmail) {
+      // An email match only links an account that is not linked yet, and never
+      // re-points one already linked to another HRD person. An Owner is only
+      // linked when the identity provider says the email is verified.
+      if (byEmail.hrd_user_id && hrdId && String(byEmail.hrd_user_id) !== hrdId) {
+        throw err(409, 'hrd_link_conflict', 'This email already belongs to another HR account in LRMsmm. Ask an Owner to check it in Team & Access.');
+      }
+      if (byEmail.role === 'owner' && !byEmail.hrd_user_id && profile.emailVerified !== true) {
+        throw err(403, 'hrd_link_unverified', 'This Owner account can only be linked to HR Group with a verified email. Sign in with your LRMsmm password, or ask HR to verify your email.');
+      }
+      u = byEmail;
+    }
+  }
   if (!u) {
     const uid = id('u');
     run("INSERT INTO users(id,email,name,password_hash,role) VALUES(?,?,?,'!hrd','chat_admin')", uid, email, String(profile.name || '').slice(0, 100) || null);

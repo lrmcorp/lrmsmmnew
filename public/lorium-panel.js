@@ -5,7 +5,9 @@ export function loriumPanel({ h, api, toast, errMsg }) {
   const base = h('input', { type: 'url', 'aria-label': 'Lorium API base URL', placeholder: 'https://agent.hasseedev.com/v1' });
   const agent = h('input', { 'aria-label': 'Agent id', placeholder: 'lorium', maxlength: 40 });
   const token = h('input', { type: 'password', autocomplete: 'off', 'aria-label': 'Lorium API token', placeholder: 'Paste the LRMagent external API token (leave empty to keep the saved one)' });
+  let saved = null;
   const show = (r) => {
+    saved = r;
     state.textContent = r.configured ? `Connected to ${r.base_url} as agent "${r.agent_id}". Token ends in …${r.token_last4}.` : `Not connected. Drafts will use ${r.base_url} once a token is saved.`;
     base.value = r.base_url; agent.value = r.agent_id;
   };
@@ -18,7 +20,13 @@ export function loriumPanel({ h, api, toast, errMsg }) {
   } }, 'Save');
   const test = h('button', { type: 'button', class: 'btn', onclick: async () => {
     test.disabled = true; test.textContent = 'Testing…';
-    try { const r = await api('POST', '/v1/admin/lorium/test'); toast(`Lorium answered: ${r.reply}`); }
+    try {
+      // Test what is in the form: save changed values first (Test used to try only the saved ones).
+      if (token.value.trim() || (saved && (base.value.trim() !== saved.base_url || (agent.value.trim() || 'lorium') !== saved.agent_id))) {
+        show(await api('PUT', '/v1/admin/lorium', { base_url: base.value.trim(), agent_id: agent.value.trim() || 'lorium', ...(token.value.trim() ? { token: token.value.trim() } : {}) })); token.value = '';
+      }
+      const r = await api('POST', '/v1/admin/lorium/test'); toast(`Lorium answered: ${r.reply}`);
+    }
     catch (e) { toast(errMsg(e), true); } finally { test.disabled = false; test.textContent = 'Test connection'; }
   } }, 'Test connection');
   api('GET', '/v1/admin/lorium').then(show, (e) => { state.textContent = errMsg(e); });
