@@ -114,6 +114,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
       ['queued', 'running'].includes(j.status) ? h('div', {}, h('div', { class: 'muted' }, j.stage || 'Waiting'), h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': Math.round(j.progress * 100), 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: { width: `${Math.max(3, Math.round(j.progress * 100))}%` } }))) : null,
       j.error ? h('p', { class: 've-error' }, j.error) : null,
       j.output?.url ? h('video', { class: 've-preview', src: j.output.url + '#t=0.5', controls: true, playsinline: true, preload: 'metadata' }) : null,
+      j.status === 'done' && j.engine ? h('p', { class: 'small muted' }, `${j.engine === 'hyperframes' ? 'Rendered with HyperFrames' : 'Standard render'}${j.duration_seconds ? ` · ${Number(j.duration_seconds).toFixed(1)} s` : ''}${Number.isFinite(j.review?.lufs) ? ` · ${j.review.lufs.toFixed(1)} LUFS` : ''} · final check done`) : null,
       j.status === 'done' && j.caption ? h('details', {}, h('summary', {}, 'Caption'), h('p', { class: 've-caption' }, j.caption)) : null,
       j.notes?.length ? h('ul', { class: 've-notes muted' }, j.notes.map((n) => h('li', {}, n))) : null,
       h('div', { class: 'row' }, acts));

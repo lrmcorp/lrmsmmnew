@@ -12,6 +12,7 @@
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@hyperframes/producer": "0.10.70",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
@@ -25,7 +26,7 @@
   },
   "private": true,
   "devDependencies": {
-    "e2e": "^0.22.0",
-    "@e2e-dev/web": "^0.15.4"
+    "@e2e-dev/web": "^0.15.4",
+    "e2e": "^0.22.0"
   }
 }
