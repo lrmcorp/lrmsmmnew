@@ -1,7 +1,7 @@
 FROM node:22-bookworm-slim
 # fonts-inter: titles and subtitles use Inter (libass via fontconfig, and Chrome for HyperFrames).
 # The lib* packages are what Chrome's headless shell needs (HyperFrames' own Debian list).
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-inter fontconfig \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-inter fontconfig unzip \
       libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libatspi2.0-0 \
       libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 \
     && rm -rf /var/lib/apt/lists/*
