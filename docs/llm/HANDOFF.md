@@ -222,6 +222,32 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Video Editor motion graphics with Remotion (2026-12-26)
+
+- New per-video **Animation** choice (`video_jobs.style`): `motion` (default for
+  new jobs) renders with Remotion; `clean` keeps HyperFrames. Fallback order:
+  Remotion, then HyperFrames, then the single-pass ffmpeg render, with a note.
+- The composition (`remotion/src/*.jsx`) follows the MIT claude-remotion-skill
+  rules: theme object, spring entrances moving 2-3 properties, staggered words,
+  faster exits, Ken Burns on photos, breathing idle text, mesh/footage/type/
+  grade/grain+vignette layers. Effects were made cheap for a software render
+  (no CSS blur on large layers, quarter-size blurred backdrop, no blend modes):
+  about 0.1-0.3 s per frame here, so a 60 s reel takes roughly 5 minutes.
+- Bundled once in a Docker build stage (`remotion/bundle.mjs` ->
+  `/app/remotion-bundle`); the server image only gets `@remotion/renderer`,
+  `remotion`, React and the bundle (about 70 MB), and reuses the HyperFrames
+  Chrome headless shell. One render at a time, `concurrency: 1`.
+- Media reach Chrome only from a 127.0.0.1 server answering generated names
+  (`a<N>.<ext>`) from the job's own folder; text goes in as React props.
+- **Licence:** Remotion is source-available and needs a paid Company License
+  for companies over three people. It only runs with `REMOTION_LICENSE_KEY`
+  set in `.env` (passed to Remotion so renders are counted); without it the
+  card says clean cuts were used. CI uses `REMOTION_EVALUATION=1` in the image
+  test only.
+- Tests: `test/video-editor.js` 10 tests; with Remotion enabled locally a full
+  job rendered with Remotion and passed the final check (-14 LUFS). Not yet seen:
+  a render on the VPS or with real phone footage.
+
 ### TikTok posting and Instagram 1:1 photos (2026-12-25)
 
 - **TikTok** is a third platform (`accounts.platform='tiktok'`): Login Kit web OAuth

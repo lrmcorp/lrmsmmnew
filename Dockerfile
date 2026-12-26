@@ -1,3 +1,15 @@
+# Remotion composition bundle (Video Editor motion graphics). Built here so the
+# server image gets only the static bundle, never webpack. Versions must match
+# package.json (test/video-editor.js checks).
+FROM node:22-bookworm-slim AS remotion-bundle
+WORKDIR /b
+RUN --mount=type=secret,id=proxy_ca \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm init -y >/dev/null && npm i --no-audit --no-fund --save-exact remotion@4.0.551 @remotion/bundler@4.0.551 react@19.2.3 react-dom@19.2.3 \
+    && rm -rf /root/.npm
+COPY remotion ./remotion
+RUN node remotion/bundle.mjs /b/bundle
+
 FROM node:22-bookworm-slim
 # fonts-inter: titles and subtitles use Inter (libass via fontconfig, and Chrome for HyperFrames).
 # The lib* packages are what Chrome's headless shell needs (HyperFrames' own Debian list).
@@ -25,6 +37,10 @@ RUN --mount=type=secret,id=proxy_ca \
 COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
 COPY --chown=node:node scripts ./scripts
+COPY --from=remotion-bundle --chown=node:node /b/bundle ./remotion-bundle
+# Motion graphics render only with REMOTION_LICENSE_KEY set in .env (Remotion
+# Company License); without it the Video Editor uses HyperFrames.
+ENV REMOTION_BUNDLE=/app/remotion-bundle
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000
 VOLUME /data
 EXPOSE 3000

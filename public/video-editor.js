@@ -13,6 +13,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
   const length = h('select', { 'aria-label': 'Target length' }, [15, 30, 45, 60, 90].map((s) => h('option', { value: s, ...(s === 30 ? { selected: true } : {}) }, `${s} seconds`)));
   const language = h('select', { 'aria-label': 'Text language' }, [['id', 'Bahasa Indonesia'], ['en', 'English'], ['mixed', 'Mixed ID/EN']].map(([v, l]) => h('option', { value: v }, l)));
   const subtitles = h('input', { type: 'checkbox' });
+  const style = h('select', { 'aria-label': 'Animation style' }, h('option', { value: 'motion' }, 'Motion graphics: animated titles and captions'), h('option', { value: 'clean' }, 'Clean cuts: simple, fast'));
   const musicSelect = h('select', { 'aria-label': 'Music' });
   const clipList = h('div', { class: 've-clips' });
   const clipInput = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,image/jpeg,image/png,.mp4,.mov,.jpg,.jpeg,.png', multiple: true, class: 've-hidden', 'aria-label': 'Add photos and video clips' });
@@ -75,7 +76,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
     if (!ok) return;
     submit.disabled = true;
     try {
-      await api('POST', '/v1/video-jobs', { request_id: crypto.randomUUID(), account_id: account.value, brief: brief.value.trim(), target_seconds: Number(length.value), language: language.value, subtitles: subtitles.checked, clip_media_ids: ids, drive_links: driveLinks, music_id: musicSelect.value || null, confirm_cost: true });
+      await api('POST', '/v1/video-jobs', { request_id: crypto.randomUUID(), account_id: account.value, brief: brief.value.trim(), target_seconds: Number(length.value), language: language.value, subtitles: subtitles.checked, style: style.value, clip_media_ids: ids, drive_links: driveLinks, music_id: musicSelect.value || null, confirm_cost: true });
       toast('Video queued. You can leave this page; it keeps rendering.');
       clips.length = 0; drawClips(); links.value = ''; brief.value = '';
       await refresh();
@@ -91,6 +92,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
   h('div', { class: 've-row' },
     h('label', { class: 'field' }, 'Length', length),
     h('label', { class: 'field' }, 'On-screen text', language)),
+  h('label', { class: 'field' }, 'Animation', style),
   h('div', { class: 'field' }, h('span', {}, 'Music'), h('div', { class: 've-row' }, musicSelect, h('button', { type: 'button', class: 'btn', onclick: () => musicInput.click() }, icon('upload'), 'Upload music')), musicInput,
     h('span', { class: 'muted' }, 'Use music you have the rights to. It is cut to length, faded, ducked under speech, and cuts land on its beat.')),
   h('label', { class: 've-check' }, subtitles, h('span', {}, h('strong', {}, 'Word-by-word subtitles'), h('span', { class: 'muted' }, ' from the speech in your clips (OpenAI transcription).'))),
@@ -114,7 +116,7 @@ export function videoEditorPage({ h, api, toast, errMsg, icon, uploadFile, accou
       ['queued', 'running'].includes(j.status) ? h('div', {}, h('div', { class: 'muted' }, j.stage || 'Waiting'), h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': Math.round(j.progress * 100), 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: { width: `${Math.max(3, Math.round(j.progress * 100))}%` } }))) : null,
       j.error ? h('p', { class: 've-error' }, j.error) : null,
       j.output?.url ? h('video', { class: 've-preview', src: j.output.url + '#t=0.5', controls: true, playsinline: true, preload: 'metadata' }) : null,
-      j.status === 'done' && j.engine ? h('p', { class: 'small muted' }, `${j.engine === 'hyperframes' ? 'Rendered with HyperFrames' : 'Standard render'}${j.duration_seconds ? ` · ${Number(j.duration_seconds).toFixed(1)} s` : ''}${Number.isFinite(j.review?.lufs) ? ` · ${j.review.lufs.toFixed(1)} LUFS` : ''} · final check done`) : null,
+      j.status === 'done' && j.engine ? h('p', { class: 'small muted' }, `${({ remotion: 'Rendered with Remotion motion graphics', hyperframes: 'Rendered with HyperFrames' })[j.engine] || 'Standard render'}${j.duration_seconds ? ` · ${Number(j.duration_seconds).toFixed(1)} s` : ''}${Number.isFinite(j.review?.lufs) ? ` · ${j.review.lufs.toFixed(1)} LUFS` : ''} · final check done`) : null,
       j.status === 'done' && j.caption ? h('details', {}, h('summary', {}, 'Caption'), h('p', { class: 've-caption' }, j.caption)) : null,
       j.notes?.length ? h('ul', { class: 've-notes muted' }, j.notes.map((n) => h('li', {}, n))) : null,
       h('div', { class: 'row' }, acts));
