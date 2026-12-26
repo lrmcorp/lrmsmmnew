@@ -22,12 +22,12 @@ export const asMetadata = () => ({
   grant_types_supported: ['authorization_code', 'refresh_token'],
   code_challenge_methods_supported: ['S256'],
   token_endpoint_auth_methods_supported: ['none'],
-  scopes_supported: ['read', 'write'],
+  scopes_supported: ['read', 'write', 'schedule'],
 });
 export const prMetadata = () => ({
   resource: `${config.publicUrl}/mcp`,
   authorization_servers: [config.publicUrl],
-  scopes_supported: ['read', 'write'],
+  scopes_supported: ['read', 'write', 'schedule'],
   bearer_methods_supported: ['header'],
 });
 
@@ -87,6 +87,7 @@ oauth.get('/oauth/authorize', (req, res, next) => {
 ${hidden}<input type="hidden" name="csrf" value="${csrf}">
 <label class="opt"><input type="radio" name="scope" value="read" ${wantWrite ? '' : 'checked'}><span><b>Baca saja</b><br><small>Lihat akun, post, komentar, statistik</small></span></label>
 <label class="opt"><input type="radio" name="scope" value="read write" ${wantWrite ? 'checked' : ''}><span><b>Baca dan kirim draf</b><br><small>Kirim caption dan gambar ke Tulis Post milik akun ini; balas DM/komentar dengan konfirmasi. Post hanya diterbitkan setelah disetujui di dashboard LRMsmm.</small></span></label>
+<label class="opt"><input type="radio" name="scope" value="read write schedule"><span><b>Baca, kirim draf, dan jadwalkan post</b><br><small>Seperti di atas, ditambah: impor foto/video dari Google Drive dan menjadwalkan, mengubah atau membatalkan post Instagram (feed, reel, story) langsung, setelah Anda menyetujuinya di chat. Hanya untuk akun yang ditugaskan ke Anda; setiap aksi dicatat di Audit Log.</small></span></label>
 <div class="row"><button class="btn" name="decision" value="deny" type="submit">Tolak</button><button class="btn primary" name="decision" value="allow" type="submit">Izinkan</button></div>
 <p class="muted small">Setiap anggota menghubungkan akun LRMsmm sendiri. Akses hanya ke perusahaan/akun yang ditugaskan. Cabut koneksi dari Tulis Post → Koneksi AI pribadi.</p>
 </form></body></html>`);
@@ -106,7 +107,7 @@ oauth.post('/oauth/authorize', express.urlencoded({ extended: false }), (req, re
     if (b.decision !== 'allow') { back.searchParams.set('error', 'access_denied'); return res.redirect(back.toString()); }
     const code = randomToken(32);
     run('INSERT INTO oauth_codes(code_hash,client_id,user_id,redirect_uri,scope,code_challenge,resource,expires_at) VALUES(?,?,?,?,?,?,?,?)',
-      sha256(code), client.client_id, user.id, b.redirect_uri, b.scope === 'read' ? 'read' : 'read write', b.code_challenge, b.resource || null,
+      sha256(code), client.client_id, user.id, b.redirect_uri, b.scope === 'read' ? 'read' : b.scope === 'read write schedule' ? 'read write schedule' : 'read write', b.code_challenge, b.resource || null,
       new Date(Date.now() + 5 * 60_000).toISOString());
     back.searchParams.set('code', code);
     res.redirect(back.toString());

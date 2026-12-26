@@ -1722,6 +1722,103 @@ await step('Google Drive source: private folders via service account, 300+ files
   assert.equal((await http('GET', `/v1/drive/files?account_id=${sp.id}`)).json.data.length, 0);
 });
 
+await step('MCP scheduling (OAuth "schedule" permission): Drive imports, feed/reel/story scheduled, calendar, idempotent, connection end, scope, audit, cancel', async () => {
+  const { driveMock } = await import('../src/services/gdrive-mock.js');
+  const sched = await import('../src/services/mcp-scheduling.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-vid-'));
+  const ff = (...a) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...a]);
+  ff('-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30', '-t', '4', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', path.join(dir, 'reel.mp4'));
+  ff('-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-t', '4', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', path.join(dir, 'wide.mp4'));
+  const photo = await sharp({ create: { width: 1080, height: 1080, channels: 3, background: '#3a7' } }).jpeg().toBuffer();
+  // A connected Drive folder (service account, from the Drive step) gets a photo and a vertical video.
+  const igs = all("SELECT * FROM accounts WHERE status='active' AND platform='instagram' ORDER BY created_at");
+  const acc = igs[0], other = igs[1];
+  const folder = one('SELECT * FROM drive_folders WHERE account_id=?', acc.id);
+  assert.ok(folder, 'the Drive step connected a folder for this account');
+  driveMock.file('MCPPHOTO001', 'promo-feed.jpg', folder.drive_id, { bytes: photo, width: 1080, height: 1080, modifiedTime: new Date(Date.now() + 5000).toISOString() });
+  driveMock.file('MCPREEL0001', 'promo-reel.mp4', folder.drive_id, { mimeType: 'video/mp4', bytes: fs.readFileSync(path.join(dir, 'reel.mp4')), width: 1080, height: 1920 });
+  driveMock.file('MCPWIDE0001', 'wide.mp4', folder.drive_id, { mimeType: 'video/mp4', bytes: fs.readFileSync(path.join(dir, 'wide.mp4')), width: 1280, height: 720 });
+  await http('POST', '/v1/drive/sync', { body: { folder_id: folder.id } });
+  // Without the schedule permission the connector stays draft-only.
+  const draftOnly = await mcp((await oauthFlow('read write')).access_token);
+  const plain = (await draftOnly.listTools()).tools.map((t) => t.name);
+  assert.ok(plain.includes('submit_post_draft') && !plain.includes('schedule_post'), 'no scheduling without the permission');
+  await draftOnly.close();
+  const tok = await oauthFlow('read write schedule');
+  assert.equal(tok.scope, 'read write schedule');
+  const c = await mcp(tok.access_token);
+  const names = (await c.listTools()).tools.map((t) => t.name);
+  for (const n of ['list_accounts', 'list_drive_files', 'import_media', 'get_media_status', 'schedule_post', 'list_scheduled', 'update_post', 'cancel_post']) assert.ok(names.includes(n), n);
+  assert.ok(!names.includes('create_post') && !names.includes('publish_now'), 'no publish-now path for a connector');
+  const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }); const j = JSON.parse(r.content[0].text); return r.isError ? { error: j.error } : j; };
+  const accts = await call('list_accounts');
+  const mine = accts.find((a) => a.id === acc.id);
+  assert.ok(mine.status && 'token_expires_at' in mine && 'connection_expires_wib' in mine);
+  assert.ok(!JSON.stringify(accts).match(/access_token|lrma_|EAAB/), 'no tokens in tool answers');
+  // Import: photo + vertical video from the connected Drive, one photo from a public Drive link.
+  const files = await call('list_drive_files', { account_id: acc.id, q: 'promo-' });
+  assert.equal(files.files.length, 2);
+  const imp = [];
+  for (const f of files.files) imp.push(...(await call('import_media', { drive_file: f.drive_file })).imports);
+  const realFetch = global.fetch;
+  global.fetch = async (u, o) => String(u).startsWith('https://drive.usercontent.google.com/download') ? new Response(photo, { status: 200, headers: { 'content-type': 'image/jpeg' } }) : realFetch(u, o);
+  try { imp.push(...(await call('import_media', { drive_link: 'https://drive.google.com/file/d/1PublicPhotoAbcdef/view?usp=sharing' })).imports); await sched.settleImports(); }
+  finally { global.fetch = realFetch; }
+  assert.equal(imp.length, 3); assert.ok(imp.every((x) => x.status === 'processing' || x.status === 'ready'));
+  const done = []; for (const x of imp) done.push(await call('get_media_status', { import_id: x.import_id }));
+  assert.ok(done.every((d) => d.status === 'ready'), JSON.stringify(done));
+  const video = done.find((d) => d.media.type === 'video').media, pic = done.find((d) => d.name === 'promo-feed.jpg').media, linkPic = done.find((d) => d.source === 'drive_link').media;
+  assert.deepEqual([video.width, video.height, video.mime_type], [1080, 1920, 'video/mp4']);
+  const bad = (await call('import_media', { drive_file: `${folder.id}:NOPE` }));
+  assert.ok(bad.error);
+  const wideImp = (await call('import_media', { drive_file: (await call('list_drive_files', { q: 'wide.mp4' })).files[0].drive_file })).imports[0];
+  await sched.settleImports();
+  const wide = (await call('get_media_status', { import_id: wideImp.import_id })).media;
+  // Schedule feed, reel and story (WIB times); the same request twice creates one post.
+  const day = new Date(Date.now() + 2 * 864e5 + 7 * 3600e3).toISOString().slice(0, 10);
+  const feed = await call('schedule_post', { idempotency_key: 'chat-feed-0001', type: 'feed', account_ids: [acc.id], media_ids: [pic.media_id, linkPic.media_id], caption: 'Kelas baru minggu depan!', scheduled_at: `${day} 09:00` });
+  assert.ok(feed.post, JSON.stringify(feed)); assert.equal(feed.post.type, 'feed'); assert.match(feed.post.scheduled_wib, /09:00 WIB/);
+  const again = await call('schedule_post', { idempotency_key: 'chat-feed-0001', type: 'feed', account_ids: [acc.id], media_ids: [pic.media_id, linkPic.media_id], caption: 'Kelas baru minggu depan!', scheduled_at: `${day} 09:00` });
+  assert.equal(again.replayed, true); assert.equal(again.post.post_id, feed.post.post_id);
+  assert.equal(one('SELECT COUNT(*) n FROM posts WHERE idempotency_key=?', 'mcp:chat-feed-0001').n, 1, 'one post only');
+  assert.equal((await call('schedule_post', { idempotency_key: 'chat-feed-0001', type: 'feed', account_ids: [acc.id], media_ids: [pic.media_id], caption: 'Lain', scheduled_at: `${day} 09:00` })).error.code, 'idempotency_conflict');
+  const reel = await call('schedule_post', { idempotency_key: 'chat-reel-0001', type: 'reel', account_ids: [acc.id], media_ids: [video.media_id], caption: 'Reel kelas', scheduled_at: `${day} 12:15` });
+  assert.equal(reel.post.type, 'reel');
+  const story = await call('schedule_post', { idempotency_key: 'chat-story-001', type: 'story', account_ids: [acc.id], media_ids: [video.media_id], scheduled_at: `${day}T19:15:00+07:00` });
+  assert.equal(story.post.type, 'story'); assert.equal(story.post.caption, '');
+  assert.equal((await call('schedule_post', { idempotency_key: 'chat-reel-wide1', type: 'reel', account_ids: [acc.id], media_ids: [wide.media_id], scheduled_at: `${day} 13:00` })).error.code, 'media_invalid_format', 'landscape reel refused');
+  assert.equal((await call('schedule_post', { idempotency_key: 'chat-story-two', type: 'story', account_ids: [acc.id], media_ids: [pic.media_id, video.media_id], scheduled_at: `${day} 13:00` })).error.code, 'too_many_media');
+  // Connection end date: a time after it is refused with a clear message.
+  run('UPDATE accounts SET token_expires_at=? WHERE id=?', new Date(Date.now() + 864e5).toISOString(), acc.id);
+  const late = await call('schedule_post', { idempotency_key: 'chat-late-0001', type: 'feed', account_ids: [acc.id], media_ids: [pic.media_id], caption: 'x', scheduled_at: `${day} 10:00` });
+  assert.equal(late.error.code, 'connection_expires_before_post'); assert.match(late.error.message, /Reconnect/);
+  run('UPDATE accounts SET token_expires_at=? WHERE id=?', new Date(Date.now() + 50 * 864e5).toISOString(), acc.id);
+  // Calendar shows all three for that account and date.
+  const cal = await call('list_scheduled', { account_id: acc.id, from: day, to: day });
+  for (const p of [feed, reel, story]) assert.ok(cal.posts.some((x) => x.post_id === p.post.post_id), 'in the calendar');
+  const restCal = await http('GET', `/v1/calendar?from=${encodeURIComponent(day + 'T00:00:00+07:00')}&to=${encodeURIComponent(day + 'T23:59:59+07:00')}`);
+  assert.ok([feed, reel, story].every((p) => restCal.json.data.some((x) => x.id === p.post.post_id)), 'dashboard calendar too');
+  // Update while unpublished.
+  const moved = await call('update_post', { post_id: feed.post.post_id, caption: 'Kelas baru, daftar sekarang!', scheduled_at: `${day} 10:30` });
+  assert.match(moved.scheduled_wib, /10:30 WIB/); assert.equal(moved.caption, 'Kelas baru, daftar sekarang!');
+  assert.ok((await call('update_post', { post_id: story.post.post_id, caption: 'no' })).error, 'stories take no caption');
+  // Scope: an account not assigned to this user is refused.
+  const repTok = await (async () => { const saved = cookie; cookie = ''; await http('POST', '/auth/login', { body: { email: 'drive.rep@hrgroup.id', password: 'rahasia123' } }); const t = await oauthFlow('read write schedule'); cookie = saved; return t; })();
+  const rc = await mcp(repTok.access_token);
+  const rcall = async (name, args = {}) => { const r = await rc.callTool({ name, arguments: args }); return JSON.parse(r.content[0].text); };
+  if (other) assert.ok((await rcall('schedule_post', { idempotency_key: 'rep-other-001', type: 'feed', account_ids: [other.id], media_ids: [pic.media_id], caption: 'x', scheduled_at: `${day} 11:00` })).error, 'other account refused');
+  await rc.close();
+  // Cancel all three; audit has who, when and which post, without tokens.
+  for (const p of [feed, reel, story]) assert.equal((await call('cancel_post', { post_id: p.post.post_id })).status, 'cancelled');
+  assert.equal((await call('list_scheduled', { account_id: acc.id, from: day, to: day })).count, 0);
+  const log = all("SELECT * FROM audit_log WHERE action LIKE 'mcp.%' ORDER BY id");
+  assert.ok(['mcp.media.import', 'mcp.post.schedule', 'mcp.post.update', 'mcp.post.cancel'].every((a) => log.some((l) => l.action === a)));
+  assert.ok(log.filter((l) => l.action === 'mcp.post.schedule').length === 3, 'replay not logged twice');
+  assert.ok(log.every((l) => l.via === 'oauth' && l.user_email && l.at));
+  assert.ok(!JSON.stringify(log).match(/lrma_|lrmr_|access_token|PRIVATE KEY/), 'no tokens in the log');
+  await c.close();
+});
+
 await step('security: safe redirects, login limit, no KPI farming, audio-only music, safe file names', async () => {
   const { safeLocalPath } = await import('../src/util.js');
   for (const bad of ['/\\evil.com', '//evil.com', 'https://evil.com', '/ x', 'javascript:alert(1)']) assert.equal(safeLocalPath(bad), '/', bad);

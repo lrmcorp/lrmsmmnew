@@ -222,6 +222,38 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### MCP: scheduling straight from Claude (2026-12-26)
+
+The existing remote MCP server (`/mcp`, Streamable HTTP, OAuth 2.1 + PKCE +
+dynamic client registration) gained an opt-in OAuth scope **`schedule`**. On
+the consent page the user picks "Baca, kirim draf, dan jadwalkan post" (stored
+scope `read write schedule`); without it a connector stays draft-only as
+before. `resolveBearer` exposes `auth.schedule`. Code: `src/mcp.js`
+(`registerScheduling`), `src/services/mcp-scheduling.js`, table
+`media_imports`.
+
+- Tools (OAuth with `schedule`, and Owner API keys): `list_drive_files`,
+  `import_media` (public Drive link file/folder, connected Drive `drive_file`,
+  or URL; background job, videos up to 300 MB), `get_media_status`,
+  `schedule_post` (type feed | reel | story, Instagram only, WIB time
+  `"2026-12-30 09:00"` or ISO with offset, required `idempotency_key` stored as
+  `mcp:<key>`; same key + same body replays, different body is 409),
+  `list_scheduled`, `update_post`, `cancel_post`. `list_accounts` now also
+  returns `connection_expires_wib`. API-key clients keep the older
+  `create_post`, `update_scheduled_post`, `cancel_scheduled_post`.
+- Rules: Reels/Story videos must be MP4 and vertical 9:16 (warning when not
+  exactly 1080×1920); Story has one item and no caption; scheduling after an
+  account's `token_expires_at` is refused (`connection_expires_before_post`).
+  Account scope via `assertAccount`/`assertPostEdit`. Audit actions
+  `mcp.media.import`, `mcp.post.schedule` (not on replay), `mcp.post.update`,
+  `mcp.post.cancel` with user, via=oauth, time and post id; no tokens.
+- Tested: e2e step with simulated Drive and Instagram (photo + 1080×1920 video
+  from a connected folder, photo from a public Drive link, feed/reel/story
+  scheduled and visible in `/v1/calendar`, duplicate request = one post,
+  landscape reel refused, connection end refused, other account refused for a
+  Representative, cancel, audit content). Not tested with the real Claude
+  connector against production, or with a real 100 MB+ Drive video.
+
 ### New Post: "Instagram Story" post type (2026-12-26)
 
 New Post opens with **Post type: Feed post | Instagram Story** (also
