@@ -1571,6 +1571,157 @@ await step('page load failures are reported (no session needed, rate limited) an
   assert.ok((await http('GET', '/v1/admin/client-errors')).json.data.length <= 21, 'at most 20 a minute per address');
 });
 
+await step('Google Drive source: private folders via service account, 300+ files, subfolders, sync, scope, HEIC, copy kept for scheduled posts, 12-post rule, original-photo mode', async () => {
+  const crypto = await import('node:crypto');
+  const { driveMock } = await import('../src/services/gdrive-mock.js');
+  const gdrive = await import('../src/services/gdrive.js');
+  const gen = await import('../src/services/generator.js');
+  const { gcMedia } = await import('../src/services/media.js');
+  const { composePhotoSlide } = await import('../src/services/photo-compose.js');
+  driveMock.reset();
+  // An active Instagram account plays Limitless, the other one Sunrise Padel.
+  const igs = all("SELECT * FROM accounts WHERE status='active' AND platform='instagram' ORDER BY created_at");
+  const lim_acc = igs[0], sp = igs.find((a) => a.id !== lim_acc.id);
+  assert.ok(lim_acc && sp, 'two active Instagram accounts');
+  // A fresh Representative with the Limitless account only.
+  const ownerCookie = cookie; cookie = '';
+  cookie = ownerCookie;
+  const dr = await http('POST', '/v1/users', { body: { email: 'drive.rep@hrgroup.id', password: 'rahasia123', name: 'Drive Rep', role: 'rep', account_ids: [lim_acc.id] } });
+  assert.equal(dr.status, 201, JSON.stringify(dr.json));
+  cookie = ''; await http('POST', '/auth/login', { body: { email: 'drive.rep@hrgroup.id', password: 'rahasia123' } });
+  const repCookie = cookie; cookie = ownerCookie;
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const key = (email) => JSON.stringify({ type: 'service_account', project_id: 'lrm-test', private_key_id: 'k1', private_key: pem, client_email: email });
+  // Key: Owner only, validated with Google, stored encrypted, never returned.
+  assert.equal((await asCookie(repCookie, () => http('PUT', '/v1/drive/settings', { body: { key_json: key('a@b.iam.gserviceaccount.com') } }))).status, 403, 'rep cannot set the key');
+  assert.equal((await http('PUT', '/v1/drive/settings', { body: { key_json: '{"type":"user"}' } })).status, 400);
+  assert.equal((await http('PUT', '/v1/drive/settings', { body: { key_json: key('rejected@x.iam.gserviceaccount.com') } })).status, 400, 'Google refusal surfaces');
+  const saved = await http('PUT', '/v1/drive/settings', { body: { key_json: key('lrmsmm-drive@lrm-test.iam.gserviceaccount.com') } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.client_email, 'lrmsmm-drive@lrm-test.iam.gserviceaccount.com');
+  assert.ok(!JSON.stringify(saved.json).includes('PRIVATE'), 'key never returned');
+  assert.ok(!one("SELECT v FROM kv WHERE k='gdrive:service-account'").v.includes('PRIVATE KEY'), 'stored encrypted');
+  // Drive tree: Limitless 300 root + 25 in Studio/2026, incl. HEIC, empty file, video; Padel 4; an unshared folder.
+  driveMock.folder('LIMROOT0001', 'Limitless Fitness');
+  driveMock.folder('LIMSTUDIO01', 'Studio', 'LIMROOT0001', { shared: false });
+  driveMock.folder('LIMSTUDIO26', '2026', 'LIMSTUDIO01', { shared: false });
+  for (let i = 0; i < 300; i++) driveMock.file(`LIMF${String(i).padStart(4, '0')}xx`, `limitless-${i}.jpg`, 'LIMROOT0001');
+  for (let i = 0; i < 25; i++) driveMock.file(`LIMS${String(i).padStart(4, '0')}xx`, `studio-${i}.jpg`, 'LIMSTUDIO26');
+  driveMock.file('LIMHEIC0001', 'IMG_0001.HEIC', 'LIMROOT0001', { mimeType: 'image/heic', width: 4032, height: 3024 });
+  driveMock.file('LIMEMPTY001', 'broken.jpg', 'LIMROOT0001', { empty: true });
+  driveMock.file('LIMVIDEO001', 'reel.mp4', 'LIMROOT0001', { mimeType: 'video/mp4', size: 3_000_000 });
+  driveMock.file('LIMDOC00001', 'notes.pdf', 'LIMROOT0001', { mimeType: 'application/pdf' });
+  driveMock.folder('PADROOT0001', 'Sunrise Padel');
+  for (let i = 0; i < 4; i++) driveMock.file(`PADF${i}xxxxxx`, `padel-${i}.jpg`, 'PADROOT0001');
+  driveMock.folder('SECRET00001', 'Not shared', null, { shared: false });
+  assert.equal((await asCookie(repCookie, () => http('POST', '/v1/drive/folders', { body: { account_id: lim_acc.id, link: 'https://drive.google.com/drive/folders/LIMROOT0001' } }))).status, 403, 'only the Owner connects folders');
+  const lim = await http('POST', '/v1/drive/folders', { body: { account_id: lim_acc.id, link: 'https://drive.google.com/drive/folders/LIMROOT0001?usp=sharing' } });
+  assert.equal(lim.status, 201, JSON.stringify(lim.json));
+  assert.equal(lim.json.file_count, 328, 'photos and videos from every subfolder, pdf skipped');
+  const pad = await http('POST', '/v1/drive/folders', { body: { account_id: sp.id, link: 'PADROOT0001' } });
+  assert.equal(pad.json.file_count, 4);
+  const secret = await http('POST', '/v1/drive/folders', { body: { account_id: lim_acc.id, link: 'https://drive.google.com/drive/folders/SECRET00001' } });
+  assert.equal(secret.status, 404); assert.match(secret.json.error.message, /lrmsmm-drive@lrm-test/);
+  assert.ok(driveMock.calls.filter((c) => c.kind === 'list' && c.parent === 'LIMROOT0001').length >= 4, 'every Drive page read');
+  // Listing: all 328 reachable in pages, no duplicates, subfolder path kept.
+  const seen = new Map(); let cursor = null, pages = 0;
+  do {
+    const r = await http('GET', `/v1/drive/files?account_id=${lim_acc.id}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`);
+    assert.equal(r.status, 200);
+    for (const f of r.json.data) { assert.ok(!seen.has(f.id)); seen.set(f.id, f); }
+    cursor = r.json.next_cursor; pages++;
+  } while (cursor && pages < 10);
+  assert.equal(seen.size, 328); assert.ok(pages >= 4);
+  assert.ok([...seen.values()].some((f) => f.path === 'Studio/2026'));
+  assert.equal((await http('GET', `/v1/drive/files?account_id=${lim_acc.id}&type=video`)).json.data.length, 1);
+  assert.equal((await http('GET', `/v1/drive/files?account_id=${lim_acc.id}&q=studio-1`)).json.data.length, 11, 'search by file name');
+  // Scope: the rep (Limitless account only) never sees the Padel folder.
+  const padFile = (await http('GET', `/v1/drive/files?account_id=${sp.id}`)).json.data[0];
+  await asCookie(repCookie, async () => {
+    const f = (await http('GET', '/v1/drive/folders')).json.data;
+    assert.deepEqual(f.map((x) => x.name), ['Limitless Fitness']);
+    assert.equal((await http('GET', `/v1/drive/files?account_id=${sp.id}`)).status, 404);
+    const mine = (await http('GET', '/v1/drive/files?limit=200')).json.data;
+    assert.ok(mine.length && mine.every((x) => x.account_id === lim_acc.id));
+    assert.equal((await http('GET', `/v1/drive/files/${encodeURIComponent(padFile.id)}/thumb`)).status, 404);
+    assert.equal((await http('POST', `/v1/drive/files/${encodeURIComponent(padFile.id)}/use`, { body: {} })).status, 404);
+    assert.equal((await http('POST', '/v1/drive/sync', { body: { folder_id: pad.json.id } })).status, 404);
+  });
+  // Sync: new, replaced and deleted files follow Drive.
+  driveMock.file('LIMNEW00001', 'new-today.jpg', 'LIMROOT0001', { modifiedTime: new Date(Date.now() + 1000).toISOString() });
+  driveMock.remove('LIMF0007xx');
+  assert.equal((await http('POST', '/v1/drive/sync', { body: { account_id: lim_acc.id } })).status, 200);
+  const top = (await http('GET', `/v1/drive/files?account_id=${lim_acc.id}&limit=5`)).json.data;
+  assert.equal(top[0].name, 'new-today.jpg', 'a new Drive photo appears without importing');
+  assert.equal((await http('GET', `/v1/drive/files?account_id=${lim_acc.id}&q=limitless-7.jpg`)).json.data.length, 0, 'deleted in Drive, gone here');
+  assert.equal(await gdrive.syncAllFolders(), 2, 'worker syncs every folder');
+  // Thumbnails come through the server and are cached.
+  const thumbUrl = top[0].thumb_url;
+  const t1 = await fetch(B + thumbUrl, { headers: { cookie } });
+  assert.equal(t1.status, 200); assert.equal(t1.headers.get('content-type'), 'image/jpeg');
+  const thumbsBefore = driveMock.calls.filter((c) => c.kind === 'thumb').length;
+  assert.equal((await fetch(B + thumbUrl, { headers: { cookie } })).status, 200);
+  assert.equal(driveMock.calls.filter((c) => c.kind === 'thumb').length, thumbsBefore, 'second view served from cache');
+  // HEIC becomes a JPG copy; an empty file is refused and leaves nothing behind.
+  const heic = await http('POST', `/v1/drive/files/${encodeURIComponent(lim_acc.id ? [...seen.values()].find((f) => f.heic).id : '')}/use`, { body: { account_id: lim_acc.id } });
+  assert.equal(heic.status, 201, JSON.stringify(heic.json)); assert.equal(heic.json.mime_type, 'image/jpeg'); assert.ok(heic.json.size_bytes > 1000);
+  const mediaCount = one('SELECT COUNT(*) n FROM media').n;
+  const empty = await http('POST', `/v1/drive/files/${encodeURIComponent([...seen.values()].find((f) => f.name === 'broken.jpg').id)}/use`, { body: {} });
+  assert.equal(empty.status, 422); assert.equal(empty.json.error.code, 'drive_file_unreadable');
+  assert.equal(one('SELECT COUNT(*) n FROM media').n, mediaCount, 'no empty file created');
+  // A scheduled post keeps its own copy and publishes after the original is moved out of the folder.
+  const photo = [...seen.values()].find((f) => f.name === 'limitless-42.jpg');
+  const copy = (await http('POST', `/v1/drive/files/${encodeURIComponent(photo.id)}/use`, { body: { account_id: lim_acc.id } })).json;
+  const again = (await http('POST', `/v1/drive/files/${encodeURIComponent(photo.id)}/use`, { body: {} })).json;
+  assert.equal(again.id, copy.id, 'same Drive version reuses the copy');
+  const post = await http('POST', '/v1/posts', { body: { content: 'From Drive', media_ids: [copy.id], targets: [{ account_id: lim_acc.id }], scheduled_at: new Date(Date.now() + 3600_000).toISOString() } });
+  assert.equal(post.status, 201, JSON.stringify(post.json));
+  driveMock.move(photo.drive_id, 'SECRET00001');
+  await http('POST', '/v1/drive/sync', { body: { account_id: lim_acc.id } });
+  assert.equal((await http('GET', `/v1/drive/files?account_id=${lim_acc.id}&q=limitless-42.jpg`)).json.data.length, 0);
+  run('UPDATE media SET created_at=? WHERE id=?', new Date(Date.now() - 30 * 864e5).toISOString(), copy.id);
+  await gcMedia();
+  assert.ok(one('SELECT 1 FROM media WHERE id=?', copy.id), 'cleanup keeps the copy of a scheduled post');
+  run('UPDATE post_targets SET run_at=? WHERE post_id=?', new Date(Date.now() - 1000).toISOString(), post.json.id);
+  run('UPDATE posts SET scheduled_at=? WHERE id=?', new Date(Date.now() - 1000).toISOString(), post.json.id);
+  await tick();
+  assert.equal(one('SELECT status FROM posts WHERE id=?', post.json.id).status, 'published', 'published from the server copy');
+  // 12-post rule: the post counted for the account; the generator skips that photo and photos given to other contents.
+  assert.ok(gdrive.recentlyUsed(lim_acc.id).has(photo.drive_id));
+  const owner = one("SELECT * FROM users WHERE email='reyner@hrgroup.id'");
+  const date = new Date(Date.now() + 3 * 864e5 + 7 * 3600000).toISOString().slice(0, 10);
+  const plan = await gen.createPlan(owner, { request_id: 'drive-plan-1', brief: 'Limitless from Drive', account_ids: [lim_acc.id], content_count: 3, slide_count: 2, start_date: date, end_date: date, times: ['08:15', '12:15', '19:15'], manual: true, drive_photos: { mode: 'photo', folder_id: lim.json.id } });
+  const runs = all('SELECT id,reference_media_ids,reference_roles FROM generator_runs WHERE plan_id=?', plan.id);
+  assert.equal(runs.length, 3);
+  const used = [];
+  for (const r of runs) {
+    const roles = JSON.parse(r.reference_roles); const photos = Object.keys(roles).filter((m) => roles[m] === 'photo');
+    assert.equal(photos.length, 2, 'one original photo per slide');
+    for (const m of photos) used.push(gdrive.driveIdOfMedia(m));
+  }
+  assert.equal(new Set(used).size, 6, 'no photo repeated inside the campaign');
+  assert.ok(!used.includes(photo.drive_id));
+  assert.ok(used.every((d) => gdrive.recentlyUsed(lim_acc.id).has(d)), 'drafts count toward the 12-post rule');
+  assert.equal((await http('POST', '/v1/drive/files/x:y/use', { body: {} })).status, 404);
+  // Original-photo mode: the photo pixels are kept (only crop + text band + logo), 1:1 for feed.
+  const src = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#000' } }).composite([{ input: await sharp({ create: { width: 800, height: 600, channels: 3, background: '#d33' } }).png().toBuffer(), left: 0, top: 0 }, { input: await sharp({ create: { width: 800, height: 600, channels: 3, background: '#3a3' } }).png().toBuffer(), left: 800, top: 600 }]).jpeg({ quality: 95 }).toBuffer();
+  const slide = await composePhotoSlide(src, { title: 'Train with Limitless' });
+  const meta = await sharp(slide.buffer).metadata();
+  assert.deepEqual([meta.width, meta.height], [1080, 1080]);
+  const expected = await sharp(src).resize(1080, 1080, { fit: 'cover', position: sharp.strategy.attention }).raw().toBuffer();
+  const got = await sharp(slide.buffer).removeAlpha().raw().toBuffer();
+  const rows = 1080 - slide.text_band; let diff = 0;
+  for (let i = 0; i < rows * 1080 * 3; i++) diff += Math.abs(expected[i] - got[i]);
+  assert.ok(diff / (rows * 1080 * 3) < 1, 'photo area identical to the photo (not redrawn)');
+  // Read-only: nothing ever wrote to Drive, and only the read-only scope was asked.
+  assert.equal(driveMock.calls.filter((c) => c.kind === 'write-attempt').length, 0);
+  assert.ok(driveMock.calls.filter((c) => c.kind === 'token').every((c) => c.scope === 'https://www.googleapis.com/auth/drive.readonly'));
+  // Disconnecting forgets the index only.
+  assert.equal((await http('DELETE', `/v1/drive/folders/${pad.json.id}`)).status, 204);
+  assert.equal((await http('GET', `/v1/drive/files?account_id=${sp.id}`)).json.data.length, 0);
+});
+
 await step('security: safe redirects, login limit, no KPI farming, audio-only music, safe file names', async () => {
   const { safeLocalPath } = await import('../src/util.js');
   for (const bad of ['/\\evil.com', '//evil.com', 'https://evil.com', '/ x', 'javascript:alert(1)']) assert.equal(safeLocalPath(bad), '/', bad);

@@ -64,6 +64,13 @@ export const config = {
   // TikTok Login Kit + Content Posting API (Direct Post). Photos can only be
   // pulled from a URL whose domain or prefix is verified in the TikTok developer
   // app; videos are sent as a file unless their URL starts with that prefix.
+  // Google Drive as a media source (service account, read-only). The key is
+  // saved by an Owner in the app (encrypted); these are only the endpoints.
+  gdrive: {
+    api: MOCK ? `${PUBLIC_URL}/__mock/gdrive/drive/v3` : 'https://www.googleapis.com/drive/v3',
+    tokenUrl: MOCK ? `${PUBLIC_URL}/__mock/gdrive/token` : 'https://oauth2.googleapis.com/token',
+    syncEveryMs: Number(env.GDRIVE_SYNC_MINUTES || 10) * 60_000,
+  },
   tiktok: {
     clientKey: env.TIKTOK_CLIENT_KEY || (MOCK ? 'mock-tt-key' : ''),
     clientSecret: env.TIKTOK_CLIENT_SECRET || (MOCK ? 'mock-tt-secret' : ''),

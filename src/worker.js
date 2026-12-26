@@ -5,12 +5,15 @@ import { runPublisherTick, refreshMissingPermalinks } from './services/publisher
 import { syncAllComments, syncRecentComments, syncInsights } from './services/engagement.js';
 import { refreshExpiringTokens, refreshAllProfiles, subscribePendingWebhooks } from './services/accounts.js';
 import { gcMedia, purgePublishedMedia } from './services/media.js';
+import { syncAllFolders } from './services/gdrive.js';
 import { runGeneratorTick, expireDrafts } from './services/generator.js';
 import { syncAllMessages } from './services/messages.js';
 import { runVideoTick, cleanWorkDirs } from './services/video-editor/jobs.js';
 
 const JOBS = [
   { name: 'generator_draft_expiry', everyMs: 15 * 60_000, fn: expireDrafts },
+  // Google Drive folders: new, replaced and removed files show up without importing.
+  { name: 'drive_sync', everyMs: config.gdrive.syncEveryMs, fn: syncAllFolders },
   { name: 'permalinks', everyMs: 5 * 60_000, fn: refreshMissingPermalinks },
   { name: 'profiles', everyMs: 6 * 3600_000, fn: refreshAllProfiles },
   // Polling replaces webhooks while the Meta app cannot go Live: new DMs and

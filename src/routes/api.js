@@ -18,6 +18,7 @@ import * as hrg from '../services/hrg-sso.js';
 import { signatureFor } from '../services/signature.js';
 import * as brands from '../services/brands.js';
 import { resolveDriveLinks, importDriveFile } from '../services/video-editor/drive.js';
+import * as gdrive from '../services/gdrive.js';
 import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
 import { RULES } from '../services/rules.js';
@@ -390,6 +391,52 @@ api.post('/media/drive/import', W, async (req, res) => {
   const m = await importDriveFile(U(req).id, file, { inLibrary: b.in_library !== false });
   audit(req.auth, 'media.drive_import', 'media', m.id, { kind: m.type });
   res.status(201).json(m);
+});
+// ---- Google Drive as a media source (service account, read-only) ----
+// Key and folders: Owner only, from the dashboard. The key never leaves the server.
+api.get('/drive/settings', sessionOnly, (req, res) => res.json(gdrive.driveStatus()));
+api.put('/drive/settings', sessionOnly, requireOwner, async (req, res) => {
+  const out = await gdrive.saveKey(req.body?.key_json);
+  audit(req.auth, 'drive.key_saved', 'drive', 'service-account', { client_email: out.client_email });
+  res.json(out);
+});
+api.delete('/drive/settings', sessionOnly, requireOwner, (req, res) => { audit(req.auth, 'drive.key_removed', 'drive', 'service-account'); res.json(gdrive.removeKey()); });
+api.get('/drive/folders', (req, res) => {
+  if (req.query.account_id) assertAccount(U(req), String(req.query.account_id));
+  res.json({ data: gdrive.listFolders(U(req), { account_id: req.query.account_id ? String(req.query.account_id) : undefined }) });
+});
+api.post('/drive/folders', sessionOnly, requireOwner, async (req, res) => {
+  const f = await gdrive.addFolder(U(req), { account_id: String(req.body?.account_id || ''), link: req.body?.link });
+  audit(req.auth, 'drive.folder_added', 'drive_folder', f.id, { account_id: f.account_id, name: f.name });
+  res.status(201).json(f);
+});
+api.delete('/drive/folders/:id', sessionOnly, requireOwner, (req, res) => {
+  const f = gdrive.folderFor(U(req), req.params.id);
+  gdrive.removeFolder(f.id);
+  audit(req.auth, 'drive.folder_removed', 'drive_folder', f.id, { account_id: f.account_id });
+  res.status(204).end();
+});
+api.post('/drive/sync', W, async (req, res) => {
+  const accountId = req.body?.account_id ? String(req.body.account_id) : undefined;
+  if (accountId) assertAccount(U(req), accountId);
+  if (req.body?.folder_id) { const f = gdrive.folderFor(U(req), String(req.body.folder_id)); return res.json({ data: [{ id: f.id, ...(await gdrive.syncFolder(f.id)) }] }); }
+  res.json({ data: await gdrive.syncFolders(U(req), { account_id: accountId }) });
+});
+api.get('/drive/files', (req, res) => {
+  const q = req.query;
+  if (q.account_id) assertAccount(U(req), String(q.account_id));
+  if (q.folder_id) gdrive.folderFor(U(req), String(q.folder_id));
+  res.json(gdrive.listFiles(U(req), { account_id: q.account_id && String(q.account_id), folder_id: q.folder_id && String(q.folder_id), brand: q.brand && String(q.brand), type: q.type && String(q.type), q: q.q && String(q.q), cursor: q.cursor && String(q.cursor), limit: q.limit }));
+});
+api.get('/drive/files/:key/thumb', async (req, res) => {
+  const file = await gdrive.thumbnail(U(req), req.params.key);
+  res.set('cache-control', 'private, max-age=86400').type('image/jpeg').sendFile(file);
+});
+// Using a Drive file makes the server's own copy (kept until its posts are published).
+api.post('/drive/files/:key/use', W, async (req, res) => {
+  const accountId = req.body?.account_id ? String(req.body.account_id) : null;
+  if (accountId) assertAccount(U(req), accountId);
+  res.status(201).json(await gdrive.useFile(U(req), req.params.key, { accountId }));
 });
 api.post('/media/from-url', W, async (req, res) => res.status(201).json(await media.fromUrl(U(req).id, req.body?.url, req.body || {})));
 api.post('/media/upload', W, raw, async (req, res) => {

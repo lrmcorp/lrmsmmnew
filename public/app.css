@@ -713,3 +713,27 @@ body:has(.overdue-pop) main { padding-bottom: 6.5rem; }
 .dm-attachments { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .25rem; }
 .dm-attachment img { display: block; max-width: min(220px, 60vw); max-height: 260px; border-radius: .5rem; object-fit: cover; }
 .dm-attachment-label { font-size: .8125rem; }
+
+/* Google Drive media (drive-library.js) */
+.gd-browser{display:flex;flex-direction:column;gap:12px}
+.gd-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.gd-filters input[type=search]{flex:1 1 220px;min-width:0}
+.gd-filters select{flex:0 1 auto;max-width:100%}
+.gd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.gd-card{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--panel,#fff);border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:8px;min-width:0;font:inherit;color:inherit}
+button.gd-card{cursor:pointer}
+.gd-card[aria-selected=true]{outline:3px solid var(--accent,#2563eb);outline-offset:-1px}
+.gd-card:focus-visible{outline:3px solid var(--accent,#2563eb)}
+.gd-thumb{position:relative;aspect-ratio:1/1;border-radius:6px;overflow:hidden;background:var(--soft,#f3f4f6);display:flex;align-items:center;justify-content:center}
+.gd-thumb img{width:100%;height:100%;object-fit:cover}
+.gd-badge{position:absolute;left:6px;top:6px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:2px 6px;border-radius:4px}
+.gd-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gd-folder{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line,#e5e7eb);flex-wrap:wrap}
+.gd-folder>div:first-child{min-width:0;overflow-wrap:anywhere}
+.gd-add{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:8px;align-items:end;margin-top:12px}
+.gd-dialog{width:min(960px,96vw)}
+.gd-dialog .gd-grid{max-height:min(56vh,560px);overflow:auto}
+.gf-drive{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex-basis:100%}
+.gf-drive p{flex-basis:100%;margin:0}
+.err-text{color:var(--bad,#b91c1c)}
+@media (max-width:600px){.gd-add{grid-template-columns:1fr}.gd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-filters select{flex:1 1 45%}}
