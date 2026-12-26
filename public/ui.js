@@ -780,3 +780,15 @@ export function autosave(saveFn, {delay=1000,statusEl}={}) {
   }
   return {schedule,flush,get error(){return error;},dispose:flush};
 }
+
+/** Every library file, following the server's 100-per-page cursor (the API never sends more per page). */
+export async function allMedia(api, { max = 10000 } = {}) {
+  const data = [];
+  let cursor = null;
+  do {
+    const r = await api('GET', '/v1/media?limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+    data.push(...r.data);
+    cursor = r.next_cursor;
+  } while (cursor && data.length < max);
+  return { data };
+}
