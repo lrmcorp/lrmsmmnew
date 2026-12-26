@@ -402,6 +402,46 @@ await step('TikTok: connect, required choices, post a video and photos, track st
   assert.deepEqual([row.status, row.token_enc, row.refresh_token_enc], ['disconnected', '', null]);
 });
 
+await step('media library: every file reachable past 100 (same-millisecond uploads too); cleanup never touches library or scheduled files', async () => {
+  const { saveBuffer, gcMedia, purgePublishedMedia } = await import('../src/services/media.js');
+  const bytes = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#7a9' } }).jpeg().toBuffer();
+  const made = [];
+  for (let i = 0; i < 105; i++) made.push((await saveBuffer(null, bytes, { inLibrary: true, originalName: `lib-${i}.jpg` })).id);
+  // Eleven of them share one timestamp, as a fast batch upload can.
+  const stamp = new Date(Date.now() - 864e5).toISOString();
+  for (const mid of made.slice(40, 51)) run('UPDATE media SET created_at=? WHERE id=?', stamp, mid);
+  const seen = new Set();
+  let cursor = null, pages = 0;
+  do {
+    const r = await http('GET', '/v1/media?limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { auth: writeKey });
+    assert.equal(r.status, 200);
+    assert.ok(r.json.data.length <= 100);
+    for (const m of r.json.data) { assert.ok(!seen.has(m.id), 'no file twice'); seen.add(m.id); }
+    cursor = r.json.next_cursor; pages++;
+  } while (cursor && pages < 20);
+  assert.ok(pages >= 2, 'more than one page');
+  for (const mid of made) assert.ok(seen.has(mid), `library file ${mid} reachable`);
+  const small = await http('GET', '/v1/media?limit=5', { auth: writeKey });
+  const tieCursor = `${stamp}~${made.slice(40, 51).sort().at(-1)}`;
+  const after = await http('GET', '/v1/media?limit=100&cursor=' + encodeURIComponent(tieCursor), { auth: writeKey });
+  assert.equal(after.json.data.filter((m) => made.slice(40, 51).includes(m.id)).length, 10, 'the rest of a same-millisecond batch follows the cursor');
+  assert.equal(small.json.data.length, 5);
+  // Automatic cleanup: library files stay, and a file used by a scheduled post stays.
+  const account = one("SELECT * FROM accounts WHERE status='active' AND platform='threads'");
+  // An upload taken out of the library, like a one-off post photo.
+  const loose = (await http('POST', '/v1/media/upload', { auth: writeKey, body: bytes, raw: true, headers: { 'content-type': 'image/jpeg' } })).json;
+  run('UPDATE media SET in_library=0 WHERE id=?', loose.id);
+  run('UPDATE media SET created_at=? WHERE id IN (?,?)', new Date(Date.now() - 60 * 864e5).toISOString(), loose.id, made[0]);
+  const sched = await http('POST', '/v1/posts', { auth: writeKey, body: { content: 'keep my photo', media_ids: [loose.id], scheduled_at: new Date(Date.now() + 864e5).toISOString(), targets: [{ account_id: account.id }] } });
+  assert.equal(sched.status, 201, JSON.stringify(sched.json));
+  gcMedia(); purgePublishedMedia();
+  assert.ok(one("SELECT 1 FROM media WHERE id=? AND status='ready'", made[0]), 'an old library file is never cleaned up');
+  const kept = one('SELECT * FROM media WHERE id=?', loose.id);
+  assert.ok(kept && kept.status === 'ready' && fs.existsSync(kept.path), 'a file used by a scheduled post is never cleaned up');
+  await http('POST', `/v1/posts/${sched.json.id}/cancel`, { auth: writeKey });
+  for (const mid of made) run('DELETE FROM media WHERE id=?', mid);
+});
+
 await step('external agent API accepts private ordered media drafts and enforces ownership and scope', async () => {
   const { createUser, createApiKey } = await import('../src/auth.js');
   const { setAssignments } = await import('../src/services/scope.js');

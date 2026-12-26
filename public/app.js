@@ -9,11 +9,12 @@ import { hrGroupPanel, hrPortalPanel } from './hr-group-panel.js';
 import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
 import { tiktokOptions, tiktokProblems, tiktokSubmitOptions } from './tiktok-compose.js';
+import { driveImportDialog } from './drive-import.js';
 import { openReplyKnowledge } from './reply-knowledge.js';
 import { contentWorkspace } from './content-workspace.js';
 import { generatorWorkspace } from './generator-workspace.js';
 import { t } from './strings.en.js';
-import { createUI, fmtDay, fmtSlot, fmtRange, fmtNumber, safeNextPath, sessionTitle, groupSessions, readSessionGroups, sessionState } from './ui.js';
+import { createUI, fmtDay, fmtSlot, fmtRange, fmtNumber, safeNextPath, sessionTitle, groupSessions, readSessionGroups, sessionState, allMedia } from './ui.js';
 // LRMsmm dashboard — vanilla JS SPA (no build step). UI mengikuti hrd.playgo.id.
 import { storyWorkspace } from './story-workspace.js';
 import { generatorStudio } from './generator-studio.js';
@@ -1763,7 +1764,7 @@ async function uploadFile(file, {
   return m;
 }
 async function pickMedia(onDone) {
-  const lib = await api('GET', '/v1/media?limit=100');
+  const lib = await allMedia(api);
   const chosen = [];
   const grid = h('div', {
     class: 'mgrid'
@@ -1829,7 +1830,12 @@ async function pickMedia(onDone) {
   }, h('p', {}, t("ui.copy.0113")), h('button', {
     class: 'btn',
     onclick: () => input.click()
-  }, t("ui.copy.0114")), input, prog), lib.data.length ? grid : h('p', {
+  }, t("ui.copy.0114")), h('button', {
+    class: 'btn',
+    type: 'button',
+    // Imported files land in the library; reopen the picker so they can be chosen.
+    onclick: () => driveImportDialog({ h, api, modal, toast, errMsg, inLibrary: true, onDone: () => { d.close(); pickMedia(onDone); } })
+  }, 'Import from Google Drive'), input, prog), lib.data.length ? grid : h('p', {
     class: 'muted'
   }, t("ui.copy.0115"))), [h('button', {
     class: 'btn',
@@ -4977,7 +4983,7 @@ async function pageAccounts() {
 async function pageMedia() {
   const [{
     data
-  }, use] = await Promise.all([api('GET', '/v1/media?limit=100'), api('GET', '/v1/media/usage')]);
+  }, use] = await Promise.all([allMedia(api), api('GET', '/v1/media/usage')]);
   const prog = h('div', {
     class: 'progress'
   }, h('i'));

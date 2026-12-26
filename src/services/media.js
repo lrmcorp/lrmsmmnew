@@ -274,13 +274,19 @@ export function getMedia(mediaId) {
   return m;
 }
 
+// Pages of at most 100, newest first. The cursor is "<created_at>~<id>" so files
+// uploaded in the same millisecond are never skipped between pages; a bare
+// created_at cursor from older clients still works.
 export function listMedia({ limit = 50, cursor } = {}) {
   limit = Math.min(Math.max(Number(limit) || 50, 1), 100);
-  const rows = cursor
-    ? all("SELECT * FROM media WHERE status='ready' AND in_library=1 AND created_at < ? ORDER BY created_at DESC LIMIT ?", cursor, limit + 1)
-    : all("SELECT * FROM media WHERE status='ready' AND in_library=1 ORDER BY created_at DESC LIMIT ?", limit + 1);
+  const [at, after] = typeof cursor === 'string' && cursor ? cursor.split('~') : [];
+  const rows = at
+    ? (after
+      ? all("SELECT * FROM media WHERE status='ready' AND in_library=1 AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?", at, at, after, limit + 1)
+      : all("SELECT * FROM media WHERE status='ready' AND in_library=1 AND created_at < ? ORDER BY created_at DESC, id DESC LIMIT ?", at, limit + 1))
+    : all("SELECT * FROM media WHERE status='ready' AND in_library=1 ORDER BY created_at DESC, id DESC LIMIT ?", limit + 1);
   const more = rows.length > limit; const page = rows.slice(0, limit);
-  return { data: page.map(publicMedia), next_cursor: more ? page.at(-1).created_at : null };
+  return { data: page.map(publicMedia), next_cursor: more ? `${page.at(-1).created_at}~${page.at(-1).id}` : null };
 }
 
 function mediaInActiveUse(mediaId) {

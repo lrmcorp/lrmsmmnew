@@ -222,6 +222,21 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Media Library shows every file (2026-12-26)
+
+- The API always paged the library (at most 100 per page), but the Media
+  Library page, the New Post picker and the older media page only read the
+  first page, so files past the newest 100 looked gone. They now follow
+  `next_cursor` (`allMedia()` in `public/ui.js`).
+- The cursor is now `<created_at>~<id>` so a fast batch upload with identical
+  timestamps is not skipped between pages; a bare `created_at` cursor still works.
+- The New Post picker has "Import from Google Drive" (same dialog as the Media
+  Library, up to 50 files per import, folders included).
+- Unchanged and re-tested: library files are never garbage-collected; files of
+  pending/publishing posts are never removed. Files are removed from disk only
+  after every post using them has published (`purgePublishedMedia`, by design:
+  "Media is removed from the server after publishing").
+
 ### Video Editor motion graphics with Remotion (2026-12-26)
 
 - New per-video **Animation** choice (`video_jobs.style`): `motion` (default for
