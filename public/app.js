@@ -1053,7 +1053,7 @@ async function pageHome() {
     class: 'mode'
   }, `${ROLE[state.user.role]} Mode`)), h('div', {
     class: 'quick'
-  }, [['#/compose', 'pen', t("compose.title"), 'IG & Threads', 'em'], ['#/calendar', 'cal', t("view.calendar"), t("ui.copy.0051"), 'sky'], ['#/messages', 'chat', t("msg.title"), 'DM Instagram', 'ro'], ['#/inbox', 'inbox', t("comments.title"), t("ui.copy.0052"), 'am'], ['#/insights', 'chart', t("insights.title"), t("ui.copy.0053"), 'pu'], ['#/media', 'img', 'Media', t("ui.copy.0054"), 'em']].filter(([href]) => isOwner() || href !== '#/media').map(([href, ic, _targetValue3, d, tone]) => h('a', {
+  }, [['#/compose', 'pen', t("compose.title"), 'IG & Threads', 'em'], ['#/compose?type=story', 'img', 'Instagram Story', 'Photo or video, 9:16', 'ro'], ['#/calendar', 'cal', t("view.calendar"), t("ui.copy.0051"), 'sky'], ['#/messages', 'chat', t("msg.title"), 'DM Instagram', 'ro'], ['#/inbox', 'inbox', t("comments.title"), t("ui.copy.0052"), 'am'], ['#/insights', 'chart', t("insights.title"), t("ui.copy.0053"), 'pu'], ['#/media', 'img', 'Media', t("ui.copy.0054"), 'em']].filter(([href]) => isOwner() || href !== '#/media').map(([href, ic, _targetValue3, d, tone]) => h('a', {
     class: `q-${tone}`,
     href
   }, h('div', {
@@ -1129,6 +1129,8 @@ async function pageCompose(editId) {
     media: initial ? initial.media : [],
     per: {},
     // account_id -> { content?, options:{} }
+    // Feed post or Instagram Story, chosen at the top of the form.
+    postType: initial?.targets?.length && initial.targets.every(x => x.options?.format === 'story') || query.get('type') === 'story' ? 'story' : 'feed',
     when: initial?.scheduled_at || atParam ? 'later' : 'now',
     at: initial?.scheduled_at ? toLocalInput(initial.scheduled_at) : toLocalInput(atParam || new Date(Date.now() + 3600_000).toISOString())
   };
@@ -1159,7 +1161,13 @@ async function pageCompose(editId) {
     if(focus) [...left.querySelectorAll('[data-account-control]')].find(el=>el.dataset.accountControl===focus)?.focus({preventScroll:true});
   }
   function renderForm() {
+    const story = s.postType === 'story';
+    if (story) for (const id of [...s.selected]) if (state.accounts.find(a => a.id === id)?.platform !== 'instagram') s.selected.delete(id);
     const sel = state.accounts.filter(a => s.selected.has(a.id));
+    // Keep each Instagram account's format in step with the post type (also drives the 9:16 preview).
+    for (const a of sel) if (a.platform === 'instagram') { const o = per(a.id).options; if (story) { o.format = 'story'; delete per(a.id).content; } else if (o.format === 'story' && !per(a.id).storyByHand) delete o.format; }
+    const storyBlock = story ? [!sel.length ? 'Choose at least one Instagram account.' : null, s.media.length !== 1 ? 'A Story has exactly one photo or one video.' : null,
+      s.media[0]?.type === 'video' && s.media[0].duration_ms != null && (s.media[0].duration_ms < 3000 || s.media[0].duration_ms > 60000) ? 'Story videos must be 3–60 seconds long.' : null].filter(Boolean) : [];
     const igMax = 2200,
       thMax = 500,
       ttMax = s.media.length && s.media.every(m => m.type === 'image') ? 4000 : 2200;
@@ -1189,18 +1197,22 @@ async function pageCompose(editId) {
       }, `TikTok ${c}/${ttMax}`) : null].filter(Boolean));
     };
     updateMeter();
-    return [h('h3', {}, t('compose.to')), h('label',{class:'rd-field'},'Company',h('select',{'aria-label':'Destination company',onchange:e=>{composeCompany=e.target.value;s.selected=new Set([...s.selected].filter(id=>state.accounts.some(a=>a.id===id&&(!composeCompany||a.company_id===composeCompany))));render();}},h('option',{value:''},'All companies'),state.companies.map(c=>h('option',{value:c.id,selected:c.id===composeCompany},c.name)))), ui.accountPicker({
+    const typeSeg = h('div', { class: 'seg post-type', role: 'group', 'aria-label': 'Post type' }, [['feed', 'Feed post'], ['story', 'Instagram Story']].map(([v, label]) => h('button', {
+      type: 'button', class: s.postType === v ? 'on' : '', 'aria-pressed': String(s.postType === v), disabled: !!editing && s.postType !== v,
+      onclick: () => { s.postType = v; render(); }
+    }, label)));
+    return [h('h3', {}, 'Post type'), typeSeg, story ? h('p', { class: 'muted small' }, 'Stories are Instagram only and have no caption. Use one photo or one video (3–60 seconds); it is shown full screen in 9:16, so a vertical 1080×1920 file looks best.') : null, h('h3', {}, t('compose.to')), h('label',{class:'rd-field'},'Company',h('select',{'aria-label':'Destination company',onchange:e=>{composeCompany=e.target.value;s.selected=new Set([...s.selected].filter(id=>state.accounts.some(a=>a.id===id&&(!composeCompany||a.company_id===composeCompany))));render();}},h('option',{value:''},'All companies'),state.companies.map(c=>h('option',{value:c.id,selected:c.id===composeCompany},c.name)))), ui.accountPicker({
       accounts: state.accounts.filter(a=>!composeCompany || (composeCompany==='none'?!a.company_id:a.company_id===composeCompany)).map(a => ({
         ...a,
-        disabled: a.status !== 'active',
-        reason: a.status !== 'active' ? t('ui.copy.0011') : ''
+        disabled: a.status !== 'active' || (story && a.platform !== 'instagram'),
+        reason: a.status !== 'active' ? t('ui.copy.0011') : story && a.platform !== 'instagram' ? 'Stories are Instagram only' : ''
       })),
       selected: [...s.selected],
       onChange: ids => {
         s.selected = new Set(ids);
         render();
       }
-    }).element, ta, meter, h('div', {
+    }).element, story ? null : ta, story ? null : meter, h('div', {
       class: 'media-strip'
     }, s.media.map((m, i) => h('div', {
       class: 'tile'
@@ -1262,26 +1274,27 @@ async function pageCompose(editId) {
       style: {
         marginTop: '18px'
       }
-    }, ttBlock.length ? h('ul', {
+    }, ttBlock.length || storyBlock.length ? h('ul', {
       class: 'tt-block small',
       role: 'status'
-    }, ttBlock.map(x => h('li', {}, x))) : null, editing ? h('a', {
+    }, [...storyBlock, ...ttBlock].map(x => h('li', {}, x))) : null, editing ? h('a', {
       class: 'btn',
       href: `#/posts/${editing.id}`
     }, t("common.cancel")) : null, h('button', {
       class: 'btn primary',
       onclick: submit,
-      disabled: !sel.length || ttBlock.length > 0,
-      title: ttBlock[0] || ''
-    }, editing ? t("ui.copy.0070") : aiDraft ? s.when === 'now' ? t("ui.copy.0071") : t("ui.copy.0072") : s.when === 'now' ? t("ui.extra.9") : t("compose.schedule")))];
+      disabled: !sel.length || ttBlock.length > 0 || storyBlock.length > 0,
+      title: storyBlock[0] || ttBlock[0] || ''
+    }, story && !editing ? (s.when === 'now' ? 'Publish Story' : 'Schedule Story') : editing ? t("ui.copy.0070") : aiDraft ? s.when === 'now' ? t("ui.copy.0071") : t("ui.copy.0072") : s.when === 'now' ? t("ui.extra.9") : t("compose.schedule")))];
   }
   function perAccount(a) {
     const p = per(a.id);
     const o = p.options;
     const custom = p.content !== undefined;
+    const storyHere = s.postType === 'story' && a.platform === 'instagram';
     const body = h('div', {
       class: 'inner'
-    }, h('label', {
+    }, storyHere ? h('p', { class: 'muted small' }, 'Published as an Instagram Story, without a caption.') : h('label', {
       class: 'check'
     }, h('input', {
       type: 'checkbox',
@@ -1290,7 +1303,7 @@ async function pageCompose(editId) {
         p.content = e.target.checked ? s.content : undefined;
         render();
       }
-    }), t("ui.copy.0073")), custom ? h('textarea', {
+    }), t("ui.copy.0073")), custom && !storyHere ? h('textarea', {
       style: {
         marginTop: '8px',
         minHeight: '80px'
@@ -1299,7 +1312,7 @@ async function pageCompose(editId) {
         p.content = e.target.value;
         renderPreview();
       }
-    }, p.content) : null, a.platform === 'instagram' ? h('div', {
+    }, p.content) : null, a.platform === 'instagram' && s.postType !== 'story' ? h('div', {
       class: 'row',
       style: {
         marginTop: '10px'
@@ -1312,6 +1325,7 @@ async function pageCompose(editId) {
       },
       onchange: e => {
         o.format = e.target.value === 'story' ? 'story' : undefined;
+        p.storyByHand = !!o.format;
         if (o.format) p.content = '';
         render();
       }
@@ -1588,8 +1602,9 @@ async function pageCompose(editId) {
       if (Object.keys(o).length) _targetValue8.options = o;
       return _targetValue8;
     });
+    if (s.postType === 'story') for (const x of targets) { x.options = { ...(x.options || {}), format: 'story' }; delete x.content; }
     const body = {
-      content: s.content,
+      content: s.postType === 'story' ? '' : s.content,
       media_ids: s.media.map(m => m.id),
       targets,
       ...(aiDraft ? {
