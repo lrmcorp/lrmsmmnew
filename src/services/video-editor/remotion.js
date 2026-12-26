@@ -106,7 +106,7 @@ export async function renderRemotion(props, output, { signal, onProgress } = {})
   const { selectComposition, renderMedia, makeCancelSignal } = await import('@remotion/renderer');
   const serveUrl = bundleDir();
   const browserExecutable = browserPath();
-  const common = { serveUrl, inputProps: props, browserExecutable, chromeMode: 'headless-shell', logLevel: 'error', timeoutInMilliseconds: 90_000, chromiumOptions: { gl: 'swangle' } };
+  const common = { serveUrl, inputProps: props, browserExecutable, chromeMode: 'headless-shell', logLevel: 'error', timeoutInMilliseconds: 90_000, chromiumOptions: { gl: 'swiftshader' } }; // CPU rendering; 'swangle' is about 3x slower with this Chrome
   const composition = await selectComposition({ ...common, id: 'Edit' });
   const { cancelSignal, cancel } = makeCancelSignal();
   const stop = () => cancel();

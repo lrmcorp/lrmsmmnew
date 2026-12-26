@@ -248,6 +248,9 @@ anything else; the summary line alone is useless for diagnosis.
   grade/grain+vignette layers. Effects were made cheap for a software render
   (no CSS blur on large layers, quarter-size blurred backdrop, no blend modes):
   about 0.1-0.3 s per frame here, so a 60 s reel takes roughly 5 minutes.
+  Chrome runs with `gl: 'swiftshader'`: with the image's Chrome 158 headless
+  shell, `swangle` was about 3x slower and made the first image test run so
+  long that the #102 deploy was cancelled (nothing was published).
 - Bundled once in a Docker build stage (`remotion/bundle.mjs` ->
   `/app/remotion-bundle`); the server image only gets `@remotion/renderer`,
   `remotion`, React and the bundle (about 70 MB), and reuses the HyperFrames
