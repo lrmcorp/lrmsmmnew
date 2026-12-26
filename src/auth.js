@@ -110,7 +110,7 @@ export function resolveBearer(token) {
   const t = one('SELECT * FROM oauth_tokens WHERE access_hash=? AND revoked_at IS NULL', h);
   if (!t || t.access_expires_at < now()) throw err(401, 'invalid_token', "Token is invalid or expired.");
   run('UPDATE oauth_tokens SET last_used_at=? WHERE id=?', now(), t.id);
-  return { user: one('SELECT * FROM users WHERE id=?', t.user_id), scope: t.scope.includes('write') ? 'write' : 'read', via: 'oauth', credentialId: t.id, clientId: t.client_id };
+  return { user: one('SELECT * FROM users WHERE id=?', t.user_id), scope: t.scope.includes('write') ? 'write' : 'read', schedule: t.scope.split(' ').includes('schedule'), via: 'oauth', credentialId: t.id, clientId: t.client_id };
 }
 
 /** Express middleware: accepts session cookie (dashboard) or Bearer token. */

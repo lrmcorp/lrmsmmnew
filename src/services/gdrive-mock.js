@@ -12,8 +12,8 @@ const hue = (s) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 export const driveMock = {
   reset() { state.items.clear(); state.calls.length = 0; state.shared.clear(); },
   folder(id, name, parent = null, { shared = true } = {}) { state.items.set(id, { id, name, mimeType: FOLDER, parents: parent ? [parent] : [], trashed: false }); if (shared) state.shared.add(id); return id; },
-  file(id, name, parent, { mimeType = 'image/jpeg', size, width = 1600, height = 1200, empty = false, modifiedTime } = {}) {
-    state.items.set(id, { id, name, mimeType, parents: [parent], trashed: false, width, height, empty, size: empty ? 0 : size ?? 200_000, version: '1', md5Checksum: `md5-${id}-1`, modifiedTime: modifiedTime || new Date(Date.now() - state.items.size * 1000).toISOString(), createdTime: '2026-12-01T00:00:00.000Z' });
+  file(id, name, parent, { mimeType = 'image/jpeg', size, width = 1600, height = 1200, empty = false, modifiedTime, bytes = null } = {}) {
+    state.items.set(id, { id, name, mimeType, parents: [parent], trashed: false, width, height, empty, bytes, size: empty ? 0 : bytes ? bytes.length : size ?? 200_000, version: '1', md5Checksum: `md5-${id}-1`, modifiedTime: modifiedTime || new Date(Date.now() - state.items.size * 1000).toISOString(), createdTime: '2026-12-01T00:00:00.000Z' });
     return id;
   },
   replace(id) { const x = state.items.get(id); x.version = String(Number(x.version) + 1); x.md5Checksum = `md5-${id}-${x.version}`; x.modifiedTime = new Date().toISOString(); },
@@ -73,6 +73,7 @@ export function gdriveMockRouter() {
     if (req.query.alt !== 'media') return res.json(meta(x));
     state.calls.push({ kind: 'download', id: x.id });
     if (x.empty) return res.type(x.mimeType).send(Buffer.alloc(0));
+    if (x.bytes) return res.type(x.mimeType).send(x.bytes);
     if (/hei[cf]/.test(x.mimeType)) return res.type(x.mimeType).send(Buffer.from('ftypheic not decodable here'));
     if (x.mimeType.startsWith('video/')) return res.type('video/mp4').send(Buffer.from('not a real video'));
     res.type('image/jpeg').send(await picture(x, Math.max(x.width, x.height)));

@@ -401,6 +401,19 @@ CREATE TABLE IF NOT EXISTS drive_usage (
   PRIMARY KEY(account_id, drive_id, use_ref)
 );
 CREATE INDEX IF NOT EXISTS drive_usage_account ON drive_usage(account_id, used_at);`);
+// MCP media imports (2026-12-26): background jobs an AI app follows with
+// get_media_status (Drive link, connected Drive folder or URL).
+db.exec(`CREATE TABLE IF NOT EXISTS media_imports (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  name TEXT,
+  status TEXT NOT NULL,
+  media_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);`);
 // Video Editor animation style (2026-12-26): 'motion' = Remotion motion
 // graphics, 'clean' = HyperFrames cuts. Jobs made before this keep HyperFrames.
 if (!db.prepare('PRAGMA table_info(video_jobs)').all().some(c => c.name === 'style')) db.exec("ALTER TABLE video_jobs ADD COLUMN style TEXT NOT NULL DEFAULT 'clean'");
