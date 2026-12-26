@@ -1,3 +1,4 @@
+import { recordPostUsage } from './gdrive.js';
 import { one, all, run, id, now, tx, sha256 } from '../db.js';
 import { err, parseJSON, toUtcIso } from '../util.js';
 import { getAccount } from './accounts.js';
@@ -124,6 +125,8 @@ export function createPost(user, body, { idempotencyKey, source = 'api', dedupeW
       run(`INSERT INTO post_targets(id,post_id,account_id,platform,content,media_ids,options,status,run_at) VALUES(?,?,?,?,?,?,?,?,?)`,
         id('t'), pid, t.account.id, t.account.platform, t.contentOverride, t.mediaOverride ? JSON.stringify(t.mediaOverride) : null, JSON.stringify(t.options), 'pending', runAt);
     }
+    // Drive photos used by this post count toward each account's 12-post rule.
+    for (const t of targets) recordPostUsage(pid, [t.account.id], t.mediaOverride || body.media_ids || []);
   });
   return { post: publicPost(one('SELECT * FROM posts WHERE id=?', pid)), replayed: false };
 }

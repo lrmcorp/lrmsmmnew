@@ -1,3 +1,5 @@
+import { composePhotoSlide } from './photo-compose.js';
+import * as gdrive from './gdrive.js';
 import {prepareBrandImage,cutoutFiles} from './brand-cutout.js';
 import {assetMetadata} from './brand-metadata.js';
 import {VISUAL_DESIGN_POLICY} from './visual-design-policy.js';
@@ -198,13 +200,15 @@ export function listRuns(user) {
   return all("SELECT id FROM generator_runs WHERE user_id=? AND status!='deleted' ORDER BY created_at DESC LIMIT 200", user.id).flatMap(r => { try { return [getRun(user, r.id)]; } catch { return []; } });
 }
 function validateReferences(user, ids = [], notes = '', roles = {}, trustedIds = []) {
-  if (!Array.isArray(ids) || ids.length > 4 || new Set(ids).size !== ids.length || typeof notes !== 'string' || notes.length > 6000) throw err(400,'validation_failed',"Use up to 4 unique references and 6,000 characters of visual direction.");
+  // Up to 4 references, plus up to 10 original photos ("Use the original photo" mode).
+  const photoCount=Array.isArray(ids)&&roles&&typeof roles==='object'?ids.filter(mid=>roles[mid]==='photo').length:0;
+  if (!Array.isArray(ids) || ids.length-photoCount > 4 || photoCount > 10 || new Set(ids).size !== ids.length || typeof notes !== 'string' || notes.length > 6000) throw err(400,'validation_failed',"Use up to 4 unique references (plus up to 10 original photos) and 6,000 characters of visual direction.");
   for (const mid of ids) {
     if (typeof mid !== 'string') throw err(400,'validation_failed',"Invalid reference ID.");
     const m=media.getMedia(mid);
     if ((m.user_id !== user.id && !storytelling.canUseBrandMedia(user,mid)&&!trustedIds.includes(mid)) || m.kind !== 'image') throw err(404,'not_found',"Use reference images you uploaded yourself.");
   }
-  if (!roles || typeof roles !== 'object' || Array.isArray(roles) || Object.keys(roles).some(mid=>!ids.includes(mid)||!['logo','visual','product'].includes(roles[mid]))) throw err(400,'validation_failed',"Invalid reference category.");
+  if (!roles || typeof roles !== 'object' || Array.isArray(roles) || Object.keys(roles).some(mid=>!ids.includes(mid)||!['logo','visual','product','photo'].includes(roles[mid]))) throw err(400,'validation_failed',"Invalid reference category.");
   return {ids,notes,roles:Object.fromEntries(ids.map(mid=>[mid,roles[mid]||'visual']))};
 }
 function inheritedReferenceRoles(r, ids) {
@@ -378,6 +382,22 @@ async function processRunInner(user, rid) {
         }
         const logoPlacement=logoPlacements.includes(plan.slides[i].logo_placement)?plan.slides[i].logo_placement:'top-right';
         const story = row.image_format === 'story';
+        const photoRefs=refs.filter(ref=>ref.role==='photo');
+        if(photoRefs.length){
+          // Original photo mode: the photo itself, cropped to the frame, with
+          // the title and the logo. No AI image model, nothing redrawn.
+          const photo=photoRefs[i%photoRefs.length];
+          const slide=await composePhotoSlide(media.getMedia(photo.media_id).path,{story,title:i===0?plan.title:'',overlay:'#000000'});
+          const composed=await composeProtectedAssets(slide.buffer,protectedAssets.filter(ref=>ref.role==='logo'),{logoPlacement,logoTint:isHex(plan.slides[i].logo_tint)?plan.slides[i].logo_tint:'',logoSoft:plan.slides[i].logo_soft===true});
+          steps.image.original_photos??={};steps.image.original_photos[i]={media_id:photo.media_id};
+          if(composed.logo){steps.image.logo_placement??={};steps.image.logo_placement[i]=composed.logo;}
+          const image=await media.saveBuffer(user.id,composed.buffer,{inLibrary:false,originalName:`${rid}-slide-${i + 1}`});
+          try { checkpoint(user, rid); } catch (e) { media.deleteMedia(image.id); throw e; }
+          if(Number.isInteger(redoIndex)){mids[i]=image.id;delete steps.image.redo_index;delete steps.image.redo_prompt;delete steps.image.redo_request_id;}else mids.push(image.id);
+          steps.image.completed_slides=mids.length;
+          run('UPDATE generator_runs SET media_ids=?,steps=?,updated_at=? WHERE id=?',JSON.stringify(mids),JSON.stringify(steps),now(),rid);
+          continue;
+        }
         const result = await generateImage({ ...a, aspect: story ? 'story' : 'square', key: keyOf(user.id, a.provider), references:slideRefs, prompt: buildImagePrompt({story,instructions:a.instructions,direction:artworkDirection,artDirection:plan.art_direction,accounts:steps.account_specialization.accounts,layout:protectedAssets.length?protectedLayout(protectedAssets,hasVisualReference,logoPlacement):hasVisualReference?'Inspect the attached visual references first and match their design direction closely.':'',title:plan.title,brief:row.brief,episode:row.story_episode,slideIndex:i,slideCount:row.slide_count,slidePrompt:plan.slides[i].prompt,designReason:plan.slides[i].design_reason||'',revision:redoPrompt||'',language}) });
         checkpoint(user, rid);
         if (story) result.buffer = await sharp(result.buffer).resize(1080, 1920, { fit: 'cover', position: 'centre' }).png().toBuffer();
@@ -606,6 +626,49 @@ function languageOf(body,notes){
   if(body.caption_language!==undefined&&body.caption_language!==''&&!normalizeLanguage(body.caption_language))throw err(400,'validation_failed',"Caption language must be id, en or mixed.");
   return resolveOutputLanguage({requested:body.caption_language,notes});
 }
+// Google Drive photos for a campaign. mode 'style': one photo per content as a
+// visual reference (colour, mood, composition). mode 'photo': the photos are
+// used as they are (one per slide). Either chosen files (file_keys) or a folder
+// the generator picks from, skipping photos the account used in its last 12
+// posts and photos already given to another content in this campaign.
+function cleanDrivePhotos(user,body){
+  const d=body.drive_photos;
+  if(d==null)return null;
+  if(typeof d!=='object'||Array.isArray(d)||!['style','photo'].includes(d.mode))throw err(400,'validation_failed','drive_photos needs mode "style" or "photo".');
+  const keys=Array.isArray(d.file_keys)?d.file_keys.filter(k=>typeof k==='string').slice(0,60):[];
+  if(!keys.length&&typeof d.folder_id!=='string')throw err(400,'validation_failed','Choose Drive photos or a Drive folder.');
+  for(const k of keys){const f=gdrive.fileFor(user,k);if(f.kind!=='image')throw err(400,'validation_failed',`"${f.name}" is not a photo.`);if(!body.account_ids.includes(f.account_id))throw err(400,'validation_failed',`"${f.name}" belongs to another account's Drive folder.`);}
+  if(!keys.length){const f=gdrive.folderFor(user,d.folder_id);if(!body.account_ids.includes(f.account_id))throw err(400,'validation_failed','That Drive folder belongs to another account.');}
+  return {mode:d.mode,...(keys.length?{file_keys:keys}:{folder_id:d.folder_id})};
+}
+async function attachDrivePhotos(user,pid,refs,d,slides){
+  const perRun=d.mode==='photo'?Math.min(10,slides):1;
+  const runs=all("SELECT id,targets,reference_media_ids,reference_roles FROM generator_runs WHERE plan_id=? ORDER BY created_at,id",pid);
+  const taken=new Set();let cursor=0;
+  for(const r of runs){
+    const aid=parseJSON(r.targets,[])[0]?.account_id;
+    let keys;
+    if(d.file_keys){keys=Array.from({length:perRun},()=>d.file_keys[cursor++%d.file_keys.length]);}
+    else{
+      const used=gdrive.recentlyUsed(aid);
+      const pool=all("SELECT folder_id,drive_id FROM drive_files WHERE folder_id=? AND kind='image' ORDER BY COALESCE(modified_at,'') DESC",d.folder_id).filter(x=>!used.has(x.drive_id)&&!taken.has(x.drive_id));
+      if(pool.length<perRun)throw err(409,'drive_photos_exhausted',`The Drive folder has ${pool.length} photo(s) left that this account has not used in its last 12 posts; ${perRun} more needed. Add photos to the folder or create fewer contents.`);
+      const pick=[...pool.slice(0,Math.max(perRun*3,12))].sort(()=>Math.random()-0.5).slice(0,perRun);
+      keys=pick.map(x=>`${x.folder_id}:${x.drive_id}`);
+    }
+    const ids=parseJSON(r.reference_media_ids,[]),roles=parseJSON(r.reference_roles,{});
+    for(const k of keys){
+      const m=await gdrive.useFile(user,k,{accountId:aid});
+      const did=k.split(':')[1];taken.add(did);
+      if(!ids.includes(m.id)){ids.push(m.id);roles[m.id]=d.mode==='photo'?'photo':'visual';}
+      gdrive.recordUsage(aid,did,`gen:${r.id}`);
+    }
+    // A style photo replaces the Brand Kit's visual reference so it really leads.
+    const finalIds=d.mode==='style'?ids.filter(mid=>roles[mid]!=='visual'||keys.length===0||ids.indexOf(mid)>=ids.length-keys.length):ids;
+    const checked=validateReferences(user,finalIds,refs.notes,Object.fromEntries(finalIds.map(mid=>[mid,roles[mid]])),finalIds);
+    run('UPDATE generator_runs SET reference_media_ids=?,reference_roles=? WHERE id=?',JSON.stringify(checked.ids),JSON.stringify(checked.roles),r.id);
+  }
+}
 export async function createPlan(user, body) {
   return withPlanContext({ user, sessionId: `plan:${user.id}:${Date.now()}` }, () => createPlanInner(user, body));
 }
@@ -621,7 +684,8 @@ async function createPlanInner(user, body) {
   const agents = cleanAgents(body.agents || settings(user).agents);
   const refs=validateReferences(user,body.reference_media_ids,body.reference_notes,body.reference_roles);
   const language=languageOf(body,refs.notes);
-  const hash = sha256(JSON.stringify({ refs, brief: body.brief, start: body.start_date, end: body.end_date, count: body.content_count, targets: body.account_ids, times: body.times || recommendation.times, slides: body.slide_count || 1, ...(planFormat === 'story' ? { format: 'story' } : {}), manual: body.manual === true, produce_media:body.produce_media===true, agents }));
+  const drivePhotos=cleanDrivePhotos(user,body);
+  const hash = sha256(JSON.stringify({ ...(drivePhotos?{drive:drivePhotos}:{}), refs, brief: body.brief, start: body.start_date, end: body.end_date, count: body.content_count, targets: body.account_ids, times: body.times || recommendation.times, slides: body.slide_count || 1, ...(planFormat === 'story' ? { format: 'story' } : {}), manual: body.manual === true, produce_media:body.produce_media===true, agents }));
   const existing = one('SELECT * FROM generator_plans WHERE user_id=? AND request_id=?', user.id, body.request_id);
   if (existing) {
     if (existing.request_hash !== hash) throw err(409, 'idempotency_conflict', 'This request_id was used for a different plan.');
@@ -675,6 +739,7 @@ async function createPlanInner(user, body) {
         run('UPDATE generator_runs SET reference_media_ids=?,reference_roles=? WHERE id=?',JSON.stringify(checked.ids),JSON.stringify(checked.roles),r.id);
       });
     }
+    if(drivePhotos)await attachDrivePhotos(user,pid,refs,drivePhotos,body.slide_count||1);
     if(body.produce_media===true)run("UPDATE generator_runs SET status='queued',concept_approved_at=? WHERE plan_id=?",now(),pid);
     return { id: pid, content_count: body.content_count, recommendation, slots, posting_times };
   } finally { planning.delete(lock); }

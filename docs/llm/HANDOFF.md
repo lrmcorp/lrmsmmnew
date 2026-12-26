@@ -222,6 +222,55 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Google Drive as the media source (2026-12-26)
+
+Private brand folders are read through a Google Cloud **service account**
+(scope `drive.readonly` only). Code: `src/services/gdrive.js`, simulated
+Drive `src/services/gdrive-mock.js` (META_MOCK=1), UI `public/drive-library.js`,
+original-photo slides `src/services/photo-compose.js`.
+
+- **Setup (Owner, API & AI → Google Drive media):** upload the service account
+  JSON key. It is checked with Google, stored encrypted in `kv`
+  (`gdrive:service-account`) and never returned (only `client_email`). Then
+  connect folders per account by pasting the folder link; each folder must be
+  shared with the service account e-mail as Viewer.
+- **Index:** `drive_folders` (per account) and `drive_files` (metadata only:
+  Drive id, name, kind, mime, size, dimensions, md5/version, path, dates).
+  Sync walks every subfolder and every `files.list` page, deletes rows not seen
+  (deleted/moved/unshared files), runs in the worker every
+  `GDRIVE_SYNC_MINUTES` (default 10) and on Refresh. Max 20,000 files/folder.
+- **Scope:** folders/files are visible only for accounts in the user's scope
+  (Owner all; Representative their accounts). Admin (chat only) has no Drive
+  access (`CHAT_ADMIN_ALLOW`). Key and folder changes: Owner, dashboard only.
+- **API:** `GET/PUT/DELETE /v1/drive/settings`, `GET/POST /v1/drive/folders`,
+  `DELETE /v1/drive/folders/:id`, `POST /v1/drive/sync`, `GET /v1/drive/files`
+  (100 per page, cursor, `account_id`, `brand`, `folder_id`, `type`, `q`),
+  `GET /v1/drive/files/:key/thumb` (server proxy, cached in
+  `DATA_DIR/drive-cache/thumbs`, capped at 200 MB),
+  `POST /v1/drive/files/:key/use` (server copy as a normal media row).
+- **Copies:** using a file (New Post picker, generator) makes an
+  `in_library=0` media copy, reused per Drive version (`gdrive-copy:*` in kv).
+  Existing cleanup rules keep it while any scheduled post uses it, so a post
+  still publishes after the original moves in Drive. HEIC is fetched through
+  Drive's own JPEG rendition (the server cannot decode HEIC); empty or
+  unreadable files return 422 `drive_file_unreadable` and create nothing.
+- **Generator:** image source "Drive: style" (one Drive photo per content as a
+  visual reference) or "Drive: original photo" (role `photo`, one per slide,
+  composed by `composePhotoSlide`: cover crop 1080×1080 or 1080×1920, bottom
+  gradient with the title on slide 1, then the original logo; no image model).
+  Plans take `drive_photos: {mode, folder_id | file_keys}`; folder picks skip
+  photos the account used in its last 12 posts/drafts (`drive_usage`) and
+  photos given to another content of the same campaign.
+- **Tested:** e2e step with the simulated Drive (328 files in pages and
+  subfolders, search/filter, scope, sync add/delete, cached thumbnails, HEIC to
+  JPG, empty file refused, post published after the original was moved, 12-post
+  rule across a 3-content plan, pixel check of original-photo mode, no write
+  calls, read-only scope). Browser check at 375px and desktop.
+- **Not yet verified:** a real Google service account and a real Drive folder
+  (Limitless Fitness first), real HEIC renditions from Drive, and an
+  original-photo run through the full AI pipeline (concept/visual still use
+  the text agents).
+
 ### Media Library shows every file (2026-12-26)
 
 - The API always paged the library (at most 100 per page), but the Media

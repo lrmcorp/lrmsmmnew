@@ -3,6 +3,7 @@ import {brandReadiness} from './brand-readiness.js';
 import {workflowCanvas} from './workflow-canvas.js';
 import { autosave, fmtSlot, readSessionGroups } from './ui.js';
 import { fillPostingTimes, perDayFor } from './schedule-times.js';
+import { driveBrowser } from './drive-library.js';
 const replace = (el, ...nodes) => el.replaceChildren(...nodes.flat(Infinity).filter(x => x != null && x !== false));
 export async function generatorWorkspace(ctx, workspace) {
   const {
@@ -133,7 +134,31 @@ export async function generatorWorkspace(ctx, workspace) {
       value: 'ai'
     }, 'AI creates images'), h('option', {
       value: 'manual'
-    }, 'I will upload my own photos'));
+    }, 'I will upload my own photos'), h('option', {
+      value: 'drive_style'
+    }, 'Google Drive photos as style reference'), h('option', {
+      value: 'drive_photo'
+    }, 'Use original Google Drive photos'));
+  // Google Drive photos: a connected folder per account (the generator picks,
+  // skipping photos used in the account's last 12 posts) or chosen photos.
+  let driveFolders = null, driveChosen = [];
+  const driveFolder = h('select', { 'aria-label': 'Google Drive folder', onchange: () => { driveChosen = []; drawFormats(); } });
+  const driveMode = () => images.value === 'drive_style' ? 'style' : images.value === 'drive_photo' ? 'photo' : null;
+  async function loadDriveFolders() {
+    if (driveFolders) return driveFolders;
+    try { driveFolders = (await api('GET', '/v1/drive/folders')).data; } catch { driveFolders = []; }
+    return driveFolders;
+  }
+  function drivePayload(a) {
+    const m = driveMode();
+    if (!m) return {};
+    const chosen = driveChosen.filter(f => f.account_id === a.id).map(f => f.id);
+    if (chosen.length) return { drive_photos: { mode: m, file_keys: chosen } };
+    const mine = (driveFolders || []).filter(f => f.account_id === a.id);
+    const folder = mine.find(f => f.id === driveFolder.value) || mine[0];
+    if (!folder) throw new Error(`No Google Drive folder is connected for @${a.username}. An Owner connects one in API & AI.`);
+    return { drive_photos: { mode: m, folder_id: folder.id } };
+  }
   const start = h('input', {
       type: 'date',
       value: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
@@ -391,11 +416,49 @@ export async function generatorWorkspace(ctx, workspace) {
       class: 'small'
     }, 'Image source'), h('div', {
       class: 'rd-tabs'
-    }, [['ai', 'AI creates'], ['manual', 'My photos']].map(([v, label]) => B(label, () => {
+    }, [['ai', 'AI creates'], ['manual', 'My photos'], ['drive_style', 'Drive: style'], ['drive_photo', 'Drive: original photo']].map(([v, label]) => B(label, () => {
       images.value = v;
       update();
       drawFormats();
-    }, 'btn sm ' + (images.value === v ? 'on' : '')))));
+    }, 'btn sm ' + (images.value === v ? 'on' : '')))), driveMode() ? driveControls() : null);
+  }
+  function driveControls() {
+    const box = h('div', { class: 'gf-drive' }, h('span', { class: 'small muted' }, 'Loading Google Drive folders…'));
+    loadDriveFolders().then(list => {
+      const mine = list.filter(f => selection.includes(f.account_id));
+      const prev = driveFolder.value;
+      replace(driveFolder, mine.map(f => h('option', { value: f.id }, `@${state.accounts.find(a => a.id === f.account_id)?.username || ''} · ${f.name}`)));
+      if (mine.some(f => f.id === prev)) driveFolder.value = prev;
+      const note = driveMode() === 'photo'
+        ? 'Each slide uses one Drive photo exactly as it is: only crop, brightness, title text and logo are added. Feed posts are 1:1.'
+        : 'One Drive photo per post guides colour, mood and composition; the AI creates the image.';
+      replace(box, mine.length ? [h('label', { class: 'field' }, h('span', { class: 'small' }, 'Folder'), driveFolder),
+        B(driveChosen.length ? `${driveChosen.length} photo(s) chosen` : 'Choose photos…', async () => {
+          const one = selection.length === 1 ? selection[0] : '';
+          const picked = await drivePickDialogKeys(one);
+          if (picked) { driveChosen = picked; drawFormats(); }
+        }, 'btn sm'), driveChosen.length ? B('Let the generator choose', () => { driveChosen = []; drawFormats(); }, 'btn sm ghost') : null,
+        h('p', { class: 'small muted' }, driveChosen.length ? 'The chosen photos are used in turn.' : 'The generator picks from the folder and skips photos this account used in its last 12 posts. ' + note)]
+        : h('p', { class: 'small err-text' }, 'No Google Drive folder is connected for the selected accounts. An Owner connects one in API & AI.'));
+    });
+    return box;
+  }
+  // The picker returns server copies; the generator needs the Drive file keys.
+  function drivePickDialogKeys(accountId) {
+    return new Promise(resolve => {
+      {
+        let chosen = [];
+        const use = h('button', { type: 'button', class: 'btn primary', disabled: true }, 'Use selected');
+        const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
+        const browser = driveBrowser({ h, api, toast, errMsg, accounts: () => selected(), accountId, pick: { multiple: true, type: 'image', onChange: s => { chosen = s; use.disabled = !s.length; } } });
+        const d = modal('Choose Google Drive photos', browser.element, [cancel, use]);
+        d.classList.add('gd-dialog');
+        let done = false;
+        cancel.addEventListener('click', () => d.close());
+        use.addEventListener('click', () => { done = true; d.close(); resolve(chosen); });
+        d.addEventListener('close', () => { browser.dispose(); if (!done) resolve(null); });
+      }
+    });
   }
   function drawSchedule() {
     const ts = times.value.split(',').map(x => x.trim()).filter(Boolean);
@@ -528,7 +591,7 @@ export async function generatorWorkspace(ctx, workspace) {
     } catch {}
     const n = Math.max(0, Number(count.value) || 0),
       total = mode === 'story' ? selection.length ? n : 0 : n * selection.length,
-      img = mode === 'story' || images.value === 'ai' ? total * Number(slides.value) : 0,
+      img = mode === 'story' || images.value === 'ai' || images.value === 'drive_style' ? total * Number(slides.value) : 0,
       days = Math.max(1, Math.round((Date.parse(end.value) - Date.parse(start.value)) / 864e5) + 1 || 1),
       missing = readyItems();
     submit.textContent = submitting ? 'Preparing session…' : mode === 'story' ? `Plan ${selection.length ? n : 0} episode` : `Generate ${total} posts`;
@@ -1030,7 +1093,8 @@ export async function generatorWorkspace(ctx, workspace) {
               } : {}),
               reference_media_ids: assets.map(x => x.media_id),
               reference_roles: Object.fromEntries(assets.map(x => [x.media_id, x.category])),
-              reference_notes: (p.brand_notes || '').slice(0, 6000)
+              reference_notes: (p.brand_notes || '').slice(0, 6000),
+              ...drivePayload(a)
             });
             batch.results.set(a.id, {
               ...result,

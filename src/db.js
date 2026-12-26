@@ -369,6 +369,38 @@ CREATE TABLE IF NOT EXISTS video_music (
   duration_ms INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );`);
+// Google Drive media source (2026-12-26): folders linked to an account, and a
+// read-only index of their files (the files stay in Drive). drive_usage
+// remembers which Drive photo each account used, for the 12-post rule.
+db.exec(`CREATE TABLE IF NOT EXISTS drive_folders (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  drive_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  last_sync_at TEXT, last_error TEXT, file_count INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(account_id, drive_id)
+);
+CREATE TABLE IF NOT EXISTS drive_files (
+  folder_id TEXT NOT NULL REFERENCES drive_folders(id) ON DELETE CASCADE,
+  drive_id TEXT NOT NULL,
+  parent_id TEXT, path TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER NOT NULL DEFAULT 0, width INTEGER, height INTEGER, duration_ms INTEGER,
+  md5 TEXT, version TEXT, thumb_url TEXT,
+  created_at TEXT, modified_at TEXT, seen_at TEXT NOT NULL,
+  PRIMARY KEY(folder_id, drive_id)
+);
+CREATE INDEX IF NOT EXISTS drive_files_listing ON drive_files(folder_id, modified_at);
+CREATE TABLE IF NOT EXISTS drive_usage (
+  account_id TEXT NOT NULL,
+  drive_id TEXT NOT NULL,
+  use_ref TEXT NOT NULL,
+  used_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, drive_id, use_ref)
+);
+CREATE INDEX IF NOT EXISTS drive_usage_account ON drive_usage(account_id, used_at);`);
 // Video Editor animation style (2026-12-26): 'motion' = Remotion motion
 // graphics, 'clean' = HyperFrames cuts. Jobs made before this keep HyperFrames.
 if (!db.prepare('PRAGMA table_info(video_jobs)').all().some(c => c.name === 'style')) db.exec("ALTER TABLE video_jobs ADD COLUMN style TEXT NOT NULL DEFAULT 'clean'");

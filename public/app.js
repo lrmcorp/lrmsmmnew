@@ -10,6 +10,7 @@ import { replyAuditPage } from './reply-audit.js';
 import { storiesPage } from './stories-page.js';
 import { tiktokOptions, tiktokProblems, tiktokSubmitOptions } from './tiktok-compose.js';
 import { driveImportDialog } from './drive-import.js';
+import { drivePickDialog, driveSettingsPanel } from './drive-library.js';
 import { openReplyKnowledge } from './reply-knowledge.js';
 import { contentWorkspace } from './content-workspace.js';
 import { generatorWorkspace } from './generator-workspace.js';
@@ -1835,7 +1836,15 @@ async function pickMedia(onDone) {
     type: 'button',
     // Imported files land in the library; reopen the picker so they can be chosen.
     onclick: () => driveImportDialog({ h, api, modal, toast, errMsg, inLibrary: true, onDone: () => { d.close(); pickMedia(onDone); } })
-  }, 'Import from Google Drive'), input, prog), lib.data.length ? grid : h('p', {
+  }, 'Import from a shared link'), h('button', {
+    class: 'btn',
+    type: 'button',
+    // Connected brand folders (private, read-only): the server keeps a copy of each chosen file.
+    onclick: async () => {
+      const picked = await drivePickDialog({ h, api, toast, errMsg, modal, accounts: () => state.accounts });
+      if (picked?.length) { d.close(); onDone([...chosen, ...picked]); }
+    }
+  }, 'Google Drive folders'), input, prog), lib.data.length ? grid : h('p', {
     class: 'muted'
   }, t("ui.copy.0115"))), [h('button', {
     class: 'btn',
@@ -5117,7 +5126,7 @@ async function pageDeveloper() {
   // plan belongs here too. Same component as Personal settings, so the two can
   // never drift; only one route is mounted at a time.
   const plansPanel = aiPlansPanel({ h, api, toast, errMsg, title: 'Your ChatGPT plan' });
-  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrGroupPanel({ h, api, toast, errMsg }).panel, hrPortalPanel({ h, api, toast, errMsg }).panel, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
+  const developerView = shell('/developer', h('div', {}, pagehead(t("api.title"), t("ui.copy.0382")), plansPanel.panel, webhooksPanel({ h, api, toast, errMsg }).panel, loriumPanel({ h, api, toast, errMsg }).panel, hrGroupPanel({ h, api, toast, errMsg }).panel, hrPortalPanel({ h, api, toast, errMsg }).panel, isOwner() ? driveSettingsPanel({ h, api, toast, errMsg, accounts: () => state.accounts, loadAccounts }).panel : null, hrdKpiPanel({ h, api, toast, errMsg, modal }).panel, h('div', {
     class: 'panel'
   }, h('h2', {}, t("ui.copy.0383")), h('p', {
     class: 'muted'
@@ -5733,7 +5742,7 @@ async function route() {
         return;
       }
       view = await redesigned('generator');
-    } else if (path === '/settings') view = await pageSettings();else if (path === '/video-editor') view = await pageVideoEditor();else if (path === '/reply-audit') view = await pageReplyAudit();else if (path === '/stories') view = await pageStories();else if (path === '/generator/drafts') view = await redesigned('drafts');else if (m = path.match(/^\/generator\/drafts\/([^/]+)$/)) view = await redesigned('session', decodeURIComponent(m[1]));else if (m = path.match(/^\/compose\/(.+)$/)) view = await pageCompose(m[1]);else if (m = path.match(/^\/posts\/(.+)$/)) view = await pagePost(m[1]);else if (path === '/calendar') view = await redesigned('calendar');else if (path === '/inbox') view = await pageInbox();else if (path === '/messages') view = await pageMessages();else if (m = path.match(/^\/messages\/(.+)$/)) view = await pageMessages(m[1]);else if (path === '/insights') view = await redesigned('insights');else if (path === '/admin') view = await redesigned('audit');else if (path === '/accounts') view = await redesigned('accounts');else if (m = path.match(/^\/accounts\/([^/]+)$/)) view = await redesigned('brand', decodeURIComponent(m[1]));else if (path === '/media') view = await redesigned('media');else if (path === '/developer') view = await pageDeveloper();else if (path === '/team') view = await redesigned('team');else view = shell('', h('div', {
+    } else if (path === '/settings') view = await pageSettings();else if (path === '/video-editor') view = await pageVideoEditor();else if (path === '/reply-audit') view = await pageReplyAudit();else if (path === '/stories') view = await pageStories();else if (path === '/generator/drafts') view = await redesigned('drafts');else if (m = path.match(/^\/generator\/drafts\/([^/]+)$/)) view = await redesigned('session', decodeURIComponent(m[1]));else if (m = path.match(/^\/compose\/(.+)$/)) view = await pageCompose(m[1]);else if (m = path.match(/^\/posts\/(.+)$/)) view = await pagePost(m[1]);else if (path === '/calendar') view = await redesigned('calendar');else if (path === '/inbox') view = await pageInbox();else if (path === '/messages') view = await pageMessages();else if (m = path.match(/^\/messages\/(.+)$/)) view = await pageMessages(m[1]);else if (path === '/insights') view = await redesigned('insights');else if (path === '/admin') view = await redesigned('audit');else if (path === '/accounts') view = await redesigned('accounts');else if (m = path.match(/^\/accounts\/([^/]+)$/)) view = await redesigned('brand', decodeURIComponent(m[1]));else if (path === '/media') view = await redesigned('media');else if (path === '/media/drive') view = await redesigned('media', 'drive');else if (path === '/developer') view = await pageDeveloper();else if (path === '/team') view = await redesigned('team');else view = shell('', h('div', {
       class: 'panel empty'
     }, h('h2', {}, t("notfound.title")), h('a', {
       class: 'btn',
