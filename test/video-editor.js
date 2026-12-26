@@ -161,11 +161,21 @@ test('raw clips become one edited 1080x1920 reel draft, with subtitles and beat-
   assert.ok(p.hasAudio);
   assert.ok(p.duration >= 8 && p.duration <= 13.5, `length near the 10 s target (${p.duration})`);
   assert.equal(done.title, 'Studio tour');
-  // In the production image (Chrome present) the edit renders with HyperFrames and passes the final check.
-  if (await (await import('../src/services/video-editor/hyperframes.js')).hyperframesAvailable()) {
-    assert.equal(done.engine, 'hyperframes', JSON.stringify(done.notes));
+  // Default style is motion graphics. In the production image (Chrome and the
+  // Remotion bundle present; CI sets REMOTION_EVALUATION) it renders with
+  // Remotion; otherwise HyperFrames, else the ffmpeg render, with a note.
+  assert.equal(done.style, 'motion');
+  const rm = await import('../src/services/video-editor/remotion.js');
+  if (await rm.remotionInstalled() && rm.remotionLicensed()) {
+    assert.equal(done.engine, 'remotion', JSON.stringify(done.notes));
     assert.ok(Math.abs(done.review.lufs + 14) < 2.5, JSON.stringify(done.review));
-  } else assert.equal(done.engine, 'ffmpeg');
+  } else {
+    assert.ok(done.notes.some((n) => /Motion graphics/.test(n)), 'says why motion graphics were not used');
+    if (await (await import('../src/services/video-editor/hyperframes.js')).hyperframesAvailable()) {
+      assert.equal(done.engine, 'hyperframes', JSON.stringify(done.notes));
+      assert.ok(Math.abs(done.review.lufs + 14) < 2.5, JSON.stringify(done.review));
+    } else assert.equal(done.engine, 'ffmpeg');
+  }
   const draft = gen.getRun(user, done.run_id);
   assert.equal(draft.status, 'review');
   assert.equal(draft.content_type, 'reel');
@@ -238,8 +248,11 @@ test('photos from Google Drive and uploads: JPG originals, HEIC via Drive\'s ren
 
 test('a reel from photos and a clip; Drive folders resume after a failed download', async () => {
   const still = await media.saveBuffer(user.id, photo, { inLibrary: false, originalName: 'still.jpg' });
-  const mixed = await finish(video.createJob(user, body({ clip_media_ids: [still.id, talk.id] })));
+  const mixed = await finish(video.createJob(user, body({ clip_media_ids: [still.id, talk.id], style: 'clean' })));
   assert.equal(mixed.status, 'done', mixed.error);
+  assert.equal(mixed.style, 'clean');
+  assert.ok(!mixed.notes.some((n) => /Motion graphics/.test(n)), 'clean cuts never try Remotion');
+  if (await (await import('../src/services/video-editor/hyperframes.js')).hyperframesAvailable()) assert.equal(mixed.engine, 'hyperframes', JSON.stringify(mixed.notes));
   const p = await probe(one('SELECT path FROM media WHERE id=?', mixed.output.id).path);
   assert.equal(p.width, 1080); assert.equal(p.height, 1920);
   const planned = calls.filter((c) => c.kind === 'chat').at(-1);
@@ -307,4 +320,81 @@ test('HyperFrames composition: safe markup, 3-5 word captions with one emphasis,
   assert.ok(review.ok, review.problems.join(' '));
   assert.ok(Math.abs(review.facts.lufs + 14) < 2.5, `loudness near -14 LUFS (${review.facts.lufs})`);
   fs.rmSync(work, { recursive: true, force: true });
+});
+
+test('Remotion motion graphics: style choice, licence gate, local-only asset server, safe props', async () => {
+  const rm = await import('../src/services/video-editor/remotion.js');
+  // Style: validated; the default keeps the old request hash so old replays still match.
+  assert.equal((await http('POST', '/video-jobs', body({ style: 'fancy' }))).status, 400);
+  const plain = video.createJob(user, body({ request_id: 'video-style-1' }));
+  assert.equal(plain.style, 'motion');
+  assert.equal(video.createJob(user, body({ request_id: 'video-style-1', style: 'motion' })).replayed, true, 'explicit default replays the same request');
+  assert.throws(() => video.createJob(user, body({ request_id: 'video-style-1', style: 'clean' })), /different video/);
+  video.cancelJob(user, plain.id);
+  // Licence gate: only with the company licence key, or evaluation mode for tests.
+  const saved = { key: process.env.REMOTION_LICENSE_KEY, ev: process.env.REMOTION_EVALUATION };
+  delete process.env.REMOTION_LICENSE_KEY; delete process.env.REMOTION_EVALUATION;
+  assert.equal(rm.remotionLicensed(), false);
+  process.env.REMOTION_LICENSE_KEY = 'fixture-licence';
+  assert.equal(rm.remotionLicensed(), true);
+  if (saved.key === undefined) delete process.env.REMOTION_LICENSE_KEY; else process.env.REMOTION_LICENSE_KEY = saved.key;
+  if (saved.ev !== undefined) process.env.REMOTION_EVALUATION = saved.ev;
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lrmsmm-rm-'));
+  const assetsDir = path.join(work, 'assets');
+  const srv = await rm.serveAssets(assetsDir);
+  const talkFile = one('SELECT path FROM media WHERE id=?', talk.id).path;
+  const wideFile = one('SELECT path FROM media WHERE id=?', wide.id).path;
+  const words = 'kelas pilates pagi ini bikin semangat seharian penuh'.split(' ').map((w, i) => ({ word: w, start: 0.2 + i * 0.4, end: 0.5 + i * 0.4 }));
+  const props = await rm.buildProps(assetsDir, srv.base, {
+    total: 6,
+    timeline: [
+      { file: talkFile, width: 720, height: 1280, hasAudio: true, start: 0, end: 2, outStart: 0 },
+      { file: talkFile, width: 720, height: 1280, hasAudio: true, start: 3, end: 5, outStart: 2 },
+      { file: wideFile, width: 1280, height: 720, hasAudio: false, start: 0, end: 2, outStart: 4, transition: 'fade' },
+    ],
+    hook: { text: 'Kelas <script>alert(1)</script> pagi' },
+    overlays: [{ text: 'Rp 150rb & gratis "mat"', start: 4.2, end: 5.8 }, { text: 'too short', start: 1, end: 1.2 }],
+    words, speech: [{ start: 0, end: 4 }], music: { file: path.join(dir, 'beat.mp3'), offset: 0.5 },
+  });
+  const json = JSON.stringify(props);
+  assert.ok(!json.includes(tmp) && !json.includes(dir), 'no server paths reach the browser');
+  assert.ok(props.clips.every((c) => c.src.startsWith(srv.base + '/a')), 'media only from the local asset server');
+  assert.equal(props.clips[1].punch, true, 'the jump cut back into the same take is punched in');
+  assert.equal(props.clips[2].landscape, true);
+  assert.equal(props.clips[2].transition, 'fade');
+  assert.equal(props.hook.text, 'Kelas <script>alert(1)</script> pagi', 'text stays plain: React renders it as text');
+  assert.equal(props.overlays.length, 1, 'overlays too short to read are dropped');
+  assert.ok(props.captions.length >= 2 && props.captions.every((g) => g.words.filter((w) => w.emphasis).length <= 1));
+  assert.ok(props.music.points.some((p) => p.v < 0.2), 'music drops under speech');
+  assert.equal(fs.statSync(path.join(assetsDir, 'a0.mp4')).ino, fs.statSync(talkFile).ino, 'uploads are hard-linked, not copied');
+  // The asset server answers only generated names, with byte ranges.
+  const ok = await real(srv.base + '/a0.mp4', { headers: { range: 'bytes=0-99' } });
+  assert.equal(ok.status, 206); assert.equal((await ok.arrayBuffer()).byteLength, 100);
+  for (const bad of ['/..%2Fsecret', '/a0.mp4/../../etc/passwd', '/index.html', '/a9.mp4', '/b0.mp4']) assert.equal((await real(srv.base + bad)).status, 404, bad);
+  assert.equal((await real(srv.base + '/a0.mp4', { method: 'POST' })).status, 404);
+  if (!(await rm.remotionInstalled()) || !rm.remotionLicensed()) { await srv.close(); fs.rmSync(work, { recursive: true, force: true }); return; }
+  // In the production image (bundle + Chrome; CI sets REMOTION_EVALUATION): render and check.
+  const qa = await import('../src/services/video-editor/qa.js');
+  const raw = path.join(work, 'raw.mp4'), out = path.join(work, 'out.mp4');
+  let last = 0;
+  await rm.renderRemotion(props, raw, { onProgress: (f) => { last = f; } });
+  await srv.close();
+  assert.ok(last > 0.5, 'progress is reported');
+  await qa.normaliseLoudness(raw, out);
+  const review = await qa.reviewVideo(out, { expected: 6, hasAudio: true });
+  assert.equal(review.facts.width, 1080); assert.equal(review.facts.height, 1920);
+  assert.ok(Math.abs(review.facts.duration - 6) < 0.2, String(review.facts.duration));
+  assert.ok(review.ok, review.problems.join(' '));
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+test('the image bundles Remotion with the same versions the server renders with', { skip: !fs.existsSync(new URL('../Dockerfile', import.meta.url)) }, () => {
+  const docker = fs.readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const all = { ...pkg.dependencies, ...pkg.devDependencies };
+  for (const name of ['remotion', '@remotion/bundler', 'react', 'react-dom']) assert.ok(docker.includes(`${name}@${all[name]}`), `${name}@${all[name]} in the Dockerfile bundle stage`);
+  assert.equal(all['@remotion/renderer'], all.remotion, 'renderer and bundle are the same Remotion release');
+  assert.match(docker, /ENV REMOTION_BUNDLE=\/app\/remotion-bundle/);
+  assert.ok(!/REMOTION_EVALUATION/.test(docker), 'production never runs in evaluation mode');
 });

@@ -29,6 +29,7 @@ import { resolveDriveLinks, importDriveFile } from './drive.js';
 import { conformClips } from './footage.js';
 import { hyperframesAvailable, buildComposition, renderHyperframes } from './hyperframes.js';
 import { normaliseLoudness, reviewVideo } from './qa.js';
+import { remotionInstalled, remotionLicensed, serveAssets, buildProps, renderRemotion } from './remotion.js';
 
 export const LIMITS = { clips: 30, stillSeconds: 6, driveLinks: 10, minSeconds: 10, maxSeconds: 90, sourceSeconds: 20 * 60, musicBytes: 30 * 1024 * 1024, musicSeconds: 15 * 60, queuedPerUser: 5 };
 const STALE_MS = 15 * 60_000;
@@ -79,7 +80,7 @@ function publicJob(j) {
   const edl = parseJSON(j.edl, null);
   return {
     id: j.id, request_id: j.request_id, account_id: j.account_id, brief: j.brief, target_seconds: j.target_seconds, language: j.language,
-    subtitles: !!j.subtitles, clip_media_ids: parseJSON(j.clip_media_ids, []), drive_links: parseJSON(j.drive_links, []), music_id: j.music_id,
+    subtitles: !!j.subtitles, style: j.style || 'clean', clip_media_ids: parseJSON(j.clip_media_ids, []), drive_links: parseJSON(j.drive_links, []), music_id: j.music_id,
     status: j.status, stage: j.stage, progress: Math.round(j.progress * 100) / 100, notes: parseJSON(j.notes, []), error: j.error,
     output: out, run_id: j.run_id, title: edl?.title || null, caption: edl?.caption || null, duration_seconds: edl?.duration || null,
     engine: edl?.engine || null, review: edl?.review || null,
@@ -112,7 +113,11 @@ export function createJob(user, body = {}) {
   if (body.music_id != null && !one('SELECT 1 FROM video_music WHERE id=? AND user_id=?', body.music_id, user.id)) throw err(400, 'validation_failed', 'Music track not found.');
   const subtitles = body.subtitles === true;
   if (subtitles && !savedKeyFor(user, 'openai')) throw err(400, 'provider_key_missing', 'Subtitles use OpenAI transcription: add your OpenAI API key in personal settings, or turn subtitles off.');
-  const payload = { account: body.account_id, brief, target, language: normalizeLanguage(body.language), subtitles, clips, links, music: body.music_id || null };
+  if (body.style != null && !['motion', 'clean'].includes(body.style)) throw err(400, 'validation_failed', "style must be 'motion' (motion graphics) or 'clean' (clean cuts).");
+  const style = body.style || 'motion';
+  // style joins the request hash only when it is not the default, so replays of
+  // requests made before it existed still match.
+  const payload = { account: body.account_id, brief, target, language: normalizeLanguage(body.language), subtitles, clips, links, music: body.music_id || null, ...(style !== 'motion' ? { style } : {}) };
   const hash = sha256(JSON.stringify(payload));
   const existing = one('SELECT * FROM video_jobs WHERE user_id=? AND request_id=?', user.id, body.request_id);
   if (existing) {
@@ -121,8 +126,8 @@ export function createJob(user, body = {}) {
   }
   if (one("SELECT COUNT(*) n FROM video_jobs WHERE user_id=? AND status IN ('queued','running')", user.id).n >= LIMITS.queuedPerUser) throw err(409, 'video_limit', `Wait for your videos in progress to finish (max ${LIMITS.queuedPerUser}).`);
   const jid = id('vid');
-  run('INSERT INTO video_jobs(id,user_id,request_id,request_hash,account_id,brief,target_seconds,language,subtitles,clip_media_ids,drive_links,music_id,status,stage,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    jid, user.id, body.request_id, hash, body.account_id, brief, target, payload.language, subtitles ? 1 : 0, JSON.stringify(clips), JSON.stringify(links), payload.music, 'queued', 'Waiting to start', now(), now());
+  run('INSERT INTO video_jobs(id,user_id,request_id,request_hash,account_id,brief,target_seconds,language,subtitles,style,clip_media_ids,drive_links,music_id,status,stage,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    jid, user.id, body.request_id, hash, body.account_id, brief, target, payload.language, subtitles ? 1 : 0, style, JSON.stringify(clips), JSON.stringify(links), payload.music, 'queued', 'Waiting to start', now(), now());
   return publicJob(one('SELECT * FROM video_jobs WHERE id=?', jid));
 }
 
@@ -284,27 +289,56 @@ async function processJob(user, jid, signal) {
     const withClip = (s) => { const c = clips.find((x) => x.index === s.clip); return { ...s, file: c.file, width: c.width, height: c.height, hasAudio: c.hasAudio, image: !!c.image }; };
     const progress = (from, span) => (f) => { if (Date.now() - lastWrite > 2000) { lastWrite = Date.now(); step('Rendering', from + span * f); } };
     let engine = 'ffmpeg', finalTotal = total, review = null;
-    if (await hyperframesAvailable()) {
+    // Hard cuts (no transition soup): pieces follow each other; "fade" dips in.
+    // Shared by the Remotion and HyperFrames renders.
+    let at = 0;
+    const hfTimeline = segments.map((s) => { const x = { ...withClip(s), outStart: at }; at += s.end - s.start; return x; });
+    const hfTotal = at;
+    const hfWords = wordsOnTimeline(words, hfTimeline);
+    const speech = hfWords.length ? hfWords : hfTimeline.filter((s) => s.hasAudio).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) }));
+    const hfOverlays = hfTimeline.filter((s) => s.overlay).map((s) => ({ text: s.overlay, start: s.outStart + 0.15, end: s.outStart + (s.end - s.start) - 0.1 }));
+    const hfMusic = music ? { file: music.path, offset: beats.length ? beats[0] : 0 } : null;
+    const hfStills = hfTimeline.filter((s) => s.image).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) }));
+    // Motion graphics (Remotion): only with its licence key, and only when installed.
+    if ((job.style || 'clean') === 'motion') {
+      if (!(await remotionInstalled())) notes.push('Motion graphics are not installed on this server; clean cuts were used.');
+      else if (!remotionLicensed()) notes.push('Motion graphics need the Remotion company licence key on the server; clean cuts were used.');
+      else {
+        let assets = null;
+        try {
+          const rmDir = path.join(workDir, 'rm');
+          assets = await serveAssets(rmDir);
+          const props = await buildProps(rmDir, assets.base, { timeline: hfTimeline, total: hfTotal, hook: edl.hook ? { text: edl.hook } : null, overlays: hfOverlays, words: hfWords, music: hfMusic, speech });
+          const raw = path.join(workDir, 'rm-raw.mp4');
+          await renderRemotion(props, raw, { signal, onProgress: progress(0.55, 0.33) });
+          await assets.close(); assets = null;
+          step('Balancing sound', 0.9);
+          await normaliseLoudness(raw, output, { signal });
+          step('Checking the video', 0.93);
+          review = await reviewVideo(output, { expected: hfTotal, hasAudio: true, stills: hfStills, signal });
+          if (!review.ok) throw new Error(review.problems.join(' '));
+          engine = 'remotion'; finalTotal = hfTotal; segments = hfTimeline;
+        } catch (e) {
+          if (signal.aborted) throw e;
+          notes.push(`Motion graphics render unavailable (${String(e?.message || e).slice(0, 160)}); clean cuts were used.`);
+          review = null;
+        } finally { await assets?.close(); }
+      }
+    }
+    if (engine === 'ffmpeg' && await hyperframesAvailable()) {
       try {
-        // Hard cuts (no transition soup): pieces follow each other; "fade" dips in.
-        let at = 0;
-        const hfTimeline = segments.map((s) => { const x = { ...withClip(s), outStart: at }; at += s.end - s.start; return x; });
-        const hfTotal = at;
-        const hfWords = wordsOnTimeline(words, hfTimeline);
-        const speech = hfWords.length ? hfWords : hfTimeline.filter((s) => s.hasAudio).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) }));
         const hfDir = path.join(workDir, 'hf');
         await buildComposition(hfDir, {
           timeline: hfTimeline, total: hfTotal,
           hook: edl.hook ? { text: edl.hook } : null,
-          overlays: hfTimeline.filter((s) => s.overlay).map((s) => ({ text: s.overlay, start: s.outStart + 0.15, end: s.outStart + (s.end - s.start) - 0.1 })),
-          words: hfWords, music: music ? { file: music.path, offset: beats.length ? beats[0] : 0 } : null, speech,
+          overlays: hfOverlays, words: hfWords, music: hfMusic, speech,
         });
         const raw = path.join(workDir, 'hf-raw.mp4');
         await renderHyperframes(hfDir, raw, { signal, onProgress: progress(0.55, 0.33) });
         step('Balancing sound', 0.9);
         await normaliseLoudness(raw, output, { signal });
         step('Checking the video', 0.93);
-        review = await reviewVideo(output, { expected: hfTotal, hasAudio: true, stills: hfTimeline.filter((s) => s.image).map((s) => ({ start: s.outStart, end: s.outStart + (s.end - s.start) })), signal });
+        review = await reviewVideo(output, { expected: hfTotal, hasAudio: true, stills: hfStills, signal });
         if (!review.ok) throw new Error(review.problems.join(' '));
         engine = 'hyperframes'; finalTotal = hfTotal; segments = hfTimeline;
       } catch (e) {
@@ -331,7 +365,7 @@ async function processJob(user, jid, signal) {
       requestId: `video-${jid}`, accountId: job.account_id, title: edl.title || 'Edited video', caption: edl.caption || job.brief, brief: job.brief, mediaId: m.id, language: job.language,
       note: `Edited automatically from ${clips.length} photo(s)/clip(s) into ${finalTotal.toFixed(1)} s${music ? ' with your music' : ''}${words.length ? ' and subtitles' : ''}. Watch the whole video before approving publication.`,
     });
-    update(jid, { status: 'done', stage: 'Done', progress: 1, output_media_id: m.id, run_id: runId, edl: JSON.stringify({ title: edl.title, hook: edl.hook, caption: edl.caption, duration: +finalTotal.toFixed(2), engine, review: review?.facts || null, segments: engine === 'hyperframes' ? segments.map(({ file, ...s }) => s) : timeline }), notes: JSON.stringify(notes), error: null });
+    update(jid, { status: 'done', stage: 'Done', progress: 1, output_media_id: m.id, run_id: runId, edl: JSON.stringify({ title: edl.title, hook: edl.hook, caption: edl.caption, duration: +finalTotal.toFixed(2), engine, review: review?.facts || null, segments: engine !== 'ffmpeg' ? segments.map(({ file, ...s }) => s) : timeline }), notes: JSON.stringify(notes), error: null });
   } finally {
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

@@ -369,6 +369,9 @@ CREATE TABLE IF NOT EXISTS video_music (
   duration_ms INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );`);
+// Video Editor animation style (2026-12-26): 'motion' = Remotion motion
+// graphics, 'clean' = HyperFrames cuts. Jobs made before this keep HyperFrames.
+if (!db.prepare('PRAGMA table_info(video_jobs)').all().some(c => c.name === 'style')) db.exec("ALTER TABLE video_jobs ADD COLUMN style TEXT NOT NULL DEFAULT 'clean'");
 
 // Staff branch (Daily Dose / Limitless / Padel) for reply signatures, and a
 // log of every reply sent from LRMsmm: who answered, for which account, and
