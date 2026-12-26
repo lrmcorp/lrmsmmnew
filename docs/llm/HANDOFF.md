@@ -222,6 +222,17 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### New Post: "Instagram Story" post type (2026-12-26)
+
+New Post opens with **Post type: Feed post | Instagram Story** (also
+`#/compose?type=story`, and a Home quick action). Story mode: only Instagram
+accounts can be chosen ("Select all" skips the others), the caption box is
+hidden, exactly one photo or one video (3–60 s) is required, and every target
+is sent with `options.format='story'` and no caption. Publish now and Schedule
+both work. The per-account Format select remains for feed posts. Tested in the
+browser at 375px against the simulated Instagram (published as a Story, empty
+caption); not tested against a real Instagram account in this change.
+
 ### Google Drive as the media source (2026-12-26)
 
 Private brand folders are read through a Google Cloud **service account**
