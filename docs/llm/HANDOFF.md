@@ -380,6 +380,8 @@ original-photo slides `src/services/photo-compose.js`.
   `GET /v1/accounts/:id/tiktok/creator-info` feeds the page.
 - TikTok accounts are excluded from comment, insight and DM jobs (publishing only).
   Generator approvals do not set TikTok options; post to TikTok from New Post.
+- TikTok URL prefix verification for `https://lrmsosmed.playgo.id/` uses the static
+  file `public/tiktok*.txt`; keep it deployed. `/privacy` and `/terms` cover TikTok.
 - Unverified live: no real TikTok app keys or account were used. Until TikTok
   audits the app, TikTok only accepts posts to private accounts as "Only me".
   TikTok's guidelines also say an app limited to a team's own accounts is not

@@ -55,19 +55,21 @@ const operator = () => esc(operatorName());
 const contact = () => `<p>Contact: <a href="mailto:${esc(contactEmail())}">${esc(contactEmail())}</a></p>`;
 const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name=viewport content="width=device-width"><title>${title} · LRMsmm</title><link rel=stylesheet href="/app.css"><body class="center-page"><div class="card">${body}</div></body></html>`;
 metaCb.get('/privacy', (_req, res) => res.type('html').send(page('Privacy Policy', `<h1>Privacy Policy</h1>
-<p>LRMsmm is an internal social media management tool operated by ${operator()} for its own Instagram and Threads accounts. It is not offered to the public.</p>
+<p>LRMsmm is an internal social media management tool operated by ${operator()} for its own Instagram, Threads and TikTok accounts. It is not offered to the public.</p>
 <h2>What we access</h2>
 <p>When an account owner connects an Instagram professional account or a Threads account, LRMsmm receives an access token and, within the permissions the owner grants, profile details, posts, comments, replies, insights and Instagram direct messages sent to that account.</p>
+<p>When an account owner connects a TikTok account, LRMsmm receives access and refresh tokens and, within the permissions granted, the account's ID, username, display name, avatar and follower count. It also reads the account's current posting options before a post, sends the videos or photos the user chooses to publish to TikTok, and checks the status of those posts. It does not read TikTok comments or messages.</p>
 <h2>How we use it</h2>
 <p>The data is used only to publish and schedule the account owner's posts, to show and answer comments, replies and direct messages, and to report account statistics to the owner's team. It is not sold, used for advertising or shared with third parties, except service providers that host the application.</p>
 <h2>Storage and retention</h2>
-<p>Access tokens are stored encrypted. Messages, comments and statistics are kept while the account stays connected and are deleted when the account is disconnected or when a data deletion request is received from Meta.</p>
+<p>Access and refresh tokens are stored encrypted. Messages, comments and statistics are kept while the account stays connected and are deleted when the account is disconnected or when a data deletion request is received from Meta.</p>
 <h2>Your choices</h2>
 <p>You can remove LRMsmm's access at any time in Instagram or Threads settings under apps and websites. Meta then sends a deletion request, and the status can be checked at <a href="/data-deletion">/data-deletion</a>.</p>
+<p>For TikTok, remove LRMsmm in the TikTok app under Settings and privacy, in the apps and services permissions, or ask the owner to disconnect the account in LRMsmm, which also asks TikTok to revoke the token. To have stored TikTok account data deleted, email the contact below.</p>
 ${contact()}`)));
 metaCb.get('/terms', (_req, res) => res.type('html').send(page('Terms of Service', `<h1>Terms of Service</h1>
 <p>LRMsmm is an internal tool of ${operator()}. Only people invited by its owner may sign in, and only for the social media accounts assigned to them.</p>
-<p>Users must follow the Instagram and Threads terms and community guidelines when publishing or replying through LRMsmm. Access can be withdrawn by the owner at any time.</p>
+<p>Users must follow the Instagram, Threads and TikTok terms and community guidelines, including TikTok's Music Usage Confirmation and Branded Content Policy where they apply, when publishing or replying through LRMsmm. Access can be withdrawn by the owner at any time.</p>
 <p>The service is provided as is for internal use. See the <a href="/privacy">Privacy Policy</a> for how data is handled.</p>
 ${contact()}`)));
 // Data Deletion Instructions URL (Meta App settings > Basic) and the status
