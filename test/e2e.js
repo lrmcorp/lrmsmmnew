@@ -1005,6 +1005,11 @@ await step('Public Privacy Policy and Terms pages for Meta app settings', async 
     assert.equal(r.status, 200);
     assert.match(await r.text(), re);
   }
+  for (const p of ['/privacy', '/terms']) assert.match(await fetch(`${B}${p}`).then((x) => x.text()), /TikTok/, `${p} covers TikTok`);
+  const sig = await fetch(`${B}/tiktokzkgw7HPkpGln2r0HM9RCDOujpUP8uHez.txt`);
+  assert.equal(sig.status, 200);
+  assert.match(sig.headers.get('content-type'), /text\/plain/);
+  assert.match(await sig.text(), /^tiktok-developers-site-verification=/);
   assert.match(await fetch(`${B}/data-deletion?code=unknown`).then((x) => x.text()), /No deletion request was found/);
   assert.ok(!/<script/i.test(await fetch(`${B}/data-deletion?code=%3Cscript%3E`).then((x) => x.text())), 'the code is never echoed as markup');
 });
