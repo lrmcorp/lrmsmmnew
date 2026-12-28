@@ -53,6 +53,36 @@ try{
   assert.equal(result.steps.visual.output.art_direction.lighting,'Low directional sun with long soft shadows and a glossy finish');
   assert.equal(result.steps.image.logo_placement[0].applied,'top-left','a clear reserved header keeps the reference-led slot');assert.match(generation.body.prompt,/DESIGN DECISION: The supplied visual reference/);assert.equal(result.steps.visual.output.slides[0].logo_placement,'top-left');assert.ok(result.steps.image.protected_placements[0][0].left<1024*.36,'source logo uses the chosen slot');assert.equal(result.steps.image.protected_placements[0][0].media_id,asset.id);assert.match(generation.body.prompt,/MANDATORY ASSET PRESERVATION/);assert.equal(result.steps.image.protected_placements[0][0].role,'logo','the original logo is still composited after generation');for(const call of calls.filter(c=>c.system))assert.match(call.system,/MANDATORY ASSET PRESERVATION/);const finalReview=calls.find(c=>c.system.includes('Review the actual supplied images'));const finalParts=finalReview.body.messages?.find(m=>m.role==='user')?.content||finalReview.body.contents?.[0]?.parts||[];assert.equal(finalParts.filter(p=>p.type==='image_url'||p.type==='image'||p.inlineData).length,3,'QC receives generated slide, original logo and visual style reference');assert.match(finalReview.system,/generic layout/);assert.equal(one('SELECT COUNT(*) n FROM posts').n,0);assert.equal(graphCalls,1);
  });
+ await test('the logo stamp uses the current Brand Kit monograms (contrast variant, 11% bottom-right), never an old logo saved in the draft, and can be turned off',async()=>{
+  const mono=async color=>sharp({create:{width:400,height:400,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).composite([{input:await sharp({create:{width:300,height:300,channels:3,background:color}}).png().toBuffer(),left:50,top:50}]).png().toBuffer();
+  const oldLogo=await media.saveBuffer(user.id,await sharp({create:{width:300,height:120,channels:3,background:'#e0207a'}}).png().toBuffer(),{inLibrary:false});
+  const brown=await media.saveBuffer(user.id,await mono('#5a3a22'),{inLibrary:false}),cream=await media.saveBuffer(user.id,await mono('#f3e6cf'),{inLibrary:false});
+  const t=new Date().toISOString();
+  run("INSERT INTO account_brand_assets(id,account_id,media_id,category,name,created_by,created_at) VALUES('kit-brown','visual-brand',?,'logo','mj brown',?,?),('kit-cream','visual-brand',?,'logo','mj cream',?,?)",brown.id,user.id,t,cream.id,user.id,t);
+  const stampUrl=base+'/v1/generator/accounts/visual-brand/logo-stamp';
+  const put=await real(stampUrl,{method:'PUT',headers:{'content-type':'application/json',cookie},body:JSON.stringify({position:'bottom-right',width_pct:11})});
+  assert.equal(put.status,200);const cfg=await put.json();assert.deepEqual([cfg.enabled,cfg.position,cfg.width_pct,cfg.logos],[true,'bottom-right',11,2]);
+  assert.equal((await real(stampUrl,{method:'PUT',headers:{'content-type':'application/json',cookie},body:JSON.stringify({width_pct:90})})).status,400);
+  const outsider=await real(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:other.email,password:'fixture-password'})});
+  assert.equal((await real(stampUrl,{method:'PUT',headers:{'content-type':'application/json',cookie:outsider.headers.get('set-cookie').split(';')[0]},body:JSON.stringify({enabled:false})})).status,404,'only people with access to the account (others see no such account)');
+  // A draft saved earlier with the old logo as its reference.
+  const r=gen.createRun(user,{request_id:'stamp-kit',brief:'Tree Lights Above',account_ids:['visual-brand'],produce_media:true,reference_media_ids:[oldLogo.id],reference_roles:{[oldLogo.id]:'logo'},slide_count:1,confirm_cost:true});
+  gen.runGeneratorTick();await gen.waitGenerator();const result=gen.getRun(user,r.id);
+  assert.equal(result.status,'review',JSON.stringify(result.error));
+  const placed=result.steps.image.protected_placements[0].filter(p=>p.role==='logo');
+  assert.equal(placed.length,1,'one mark');
+  assert.ok([brown.id,cream.id].includes(placed[0].media_id)&&placed[0].media_id!==oldLogo.id,'a Brand Kit monogram, not the old logo');
+  assert.equal(placed[0].media_id,brown.id,'the light fixture background gets the brown monogram');
+  assert.ok(Math.abs(placed[0].width-1024*.11)<=2&&Math.abs(placed[0].left+placed[0].width-1024*.95)<=2&&Math.abs(placed[0].top+placed[0].height-1024*.95)<=2,JSON.stringify(placed[0]));
+  assert.equal(placed[0].tint,null,'colour variants are not re-tinted');
+  // Turned off: nothing stamped.
+  await real(stampUrl,{method:'PUT',headers:{'content-type':'application/json',cookie},body:JSON.stringify({enabled:false})});
+  const off=gen.createRun(user,{request_id:'stamp-off',brief:'No logo please',account_ids:['visual-brand'],produce_media:true,reference_media_ids:[oldLogo.id],reference_roles:{[oldLogo.id]:'logo'},slide_count:1,confirm_cost:true});
+  gen.runGeneratorTick();await gen.waitGenerator();const offResult=gen.getRun(user,off.id);
+  assert.equal(offResult.status,'review',JSON.stringify(offResult.error));
+  assert.ok(!(offResult.steps.image.protected_placements?.[0]||[]).some(p=>p.role==='logo'),'no logo when the stamp is off');
+  run("DELETE FROM account_brand_assets WHERE id IN ('kit-brown','kit-cream')");run("UPDATE accounts SET logo_stamp=NULL WHERE id='visual-brand'");
+ });
  await test('deleting unused media removes both publishing JPEG and private original PNG',async()=>{
   const file=await media.saveBuffer(user.id,image,{inLibrary:false}),stored=media.getMedia(file.id);assert.ok(fs.existsSync(stored.path));assert.ok(fs.existsSync(stored.source_path));const {prepareBrandImage,cutoutFiles}=await import('../src/services/brand-cutout.js');await prepareBrandImage(stored);await prepareBrandImage(stored,'logo');const preparedFiles=cutoutFiles(stored),logoFiles=cutoutFiles(stored,'logo');assert.ok(fs.existsSync(preparedFiles.image));assert.ok(fs.existsSync(logoFiles.image));media.deleteMedia(file.id);for(const files of [preparedFiles,logoFiles]){assert.ok(!fs.existsSync(files.image));assert.ok(!fs.existsSync(files.meta));}assert.ok(!fs.existsSync(stored.path));assert.ok(!fs.existsSync(stored.source_path));
  });

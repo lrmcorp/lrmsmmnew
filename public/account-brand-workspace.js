@@ -107,13 +107,31 @@ export function accountBrandWorkspace(ctx,content){
    });
    replace(assetArea,h('div',{class:'ab-card-head'},h('h2',{},'Brand assets'),h('span',{class:'ab-muted'},p.assets.length+' / 250 assets')),h('div',{class:'ab-asset-columns'},columns));
   }
+  // Logo stamp: which Brand Kit logo the generator stamps, where and how big.
+  const stampArea=h('section',{class:'ab-card',id:'ab-logo-stamp'});
+  async function drawStamp(){
+   let cfg;try{cfg=await api('GET',endpoint+'/logo-stamp');}catch(e){replace(stampArea,h('h2',{},'Logo stamp'),h('p',{role:'alert'},errMsg(e)));return;}
+   const status=h('span',{class:'ab-muted',role:'status'},'');
+   const enabled=h('input',{type:'checkbox',checked:cfg.enabled,'aria-describedby':'ab-stamp-help'});
+   const position=h('select',{'aria-label':'Logo position'},[['auto','Automatic (quiet corner)'],['bottom-right','Bottom right'],['bottom-left','Bottom left'],['bottom-center','Bottom centre'],['top-right','Top right'],['top-left','Top left'],['top-center','Top centre']].map(([v,t])=>h('option',{value:v,selected:cfg.position===v},t)));
+   const sizes=[...new Set([null,6,8,10,11,12,14,16,20,25,...(cfg.width_pct?[cfg.width_pct]:[])])].sort((a,b)=>(a??0)-(b??0));
+   const size=h('select',{'aria-label':'Logo width'},sizes.map(v=>h('option',{value:v??'',selected:(cfg.width_pct??null)===v},v?v+'% of the image width':'Automatic (small)')));
+   const sync=()=>{position.disabled=size.disabled=!enabled.checked;};
+   const save=async()=>{sync();status.textContent='Saving…';try{cfg=await api('PUT',endpoint+'/logo-stamp',{enabled:enabled.checked,position:position.value,width_pct:size.value===''?null:Number(size.value)});status.textContent='Saved';}catch(e){status.textContent='';toast(errMsg(e),true);}};
+   enabled.onchange=save;position.onchange=save;size.onchange=save;sync();
+   const logos=cfg.logos;
+   replace(stampArea,h('div',{class:'ab-card-head'},h('h2',{},'Logo stamp'),status),
+    h('label',{class:'ab-stamp-toggle'},enabled,h('span',{},'Stamp the Brand Kit logo on generated images')),
+    h('div',{class:'ab-two-cards'},field('Position',position),field('Size',size)),
+    h('p',{id:'ab-stamp-help',class:'small muted'},logos?logos>1?logos+' logos in the Brand Kit: each image gets the one that stands out most against the background behind it, for example a dark mark on light images and a light mark on dark images.':'The Brand Kit logo is used.':'No logo in the Brand Kit, so nothing is stamped.',' Images already generated keep the logo they have; redo a slide or generate again to apply changes.'));
+  }
   async function switchTab(id){await saver.flush();if(saver.error)return;if(['memory','bible'].includes(id)){const sid=rememberedMemory(state.user.id,aid);if(sid&&sid!==p.memory_session_id&&p.memory_sessions?.some(s=>s.id===sid)){p=await api('GET',endpoint+'/brand?memory_session_id='+encodeURIComponent(sid));state.brandProfiles[aid]=p;}}tab=id;const q=new URLSearchParams(location.hash.split('?')[1]||'');q.set('tab',tab);history.replaceState(null,'','#/accounts/'+aid+'?'+q);draw();}
   function draw(){
    replace(tabs,...[['brand','Brand Kit'],['bible','Story Bible'],['memory','Story memory · '+(p.episodes?.length||0)],['integration','Integration']].map(([id,text])=>B(text,()=>switchTab(id),'ab-tab '+(tab===id?'on':''),{role:'tab','aria-selected':String(tab===id)})));
    if(tab==='brand'){
     const identityCard=h('section',{class:'ab-card',id:'ab-identity'},h('div',{class:'ab-card-head'},h('h2',{},'Identity & tone',fullSeed.trim()?icon('check'):null),saveStatus),h('div',{class:'ab-identity-fields'},field('Essence',essence),field('Language',language)),field('Tone',toneRow),h('label',{class:'ab-emoji'},emoji,'Emoji in captions'),B('Edit full prompt (markdown) →',fullPrompt,'ui-text-button'));
     const rulesCard=h('section',{class:'ab-card'},h('div',{class:'ab-card-head'},h('h2',{},'Brand rules',doRules.value||dontRules.value?icon('check'):null)),field('Do',doRules),field('Don\'t',dontRules),rawNotes?h('details',{},h('summary',{},'Previously saved rules'),h('p',{class:'ab-prose'},rawNotes)):null);
-    replace(body,meter,h('div',{class:'ab-two-cards'},identityCard,rulesCard),assetArea);drawTones();drawAssets();drawMeter();
+    replace(body,meter,h('div',{class:'ab-two-cards'},identityCard,rulesCard),assetArea,stampArea);drawTones();drawAssets();drawMeter();drawStamp();
    }else if(tab==='bible'){
     replace(body,h('section',{class:'ab-card'},h('h2',{},'Story Bible'),p.bible?markdownView(p.bible):h('p',{class:'ab-muted'},'The Story Bible is created after the first Storyline session. Your starting prompt remains available in Brand Kit.'),link('Plan session','/generator?story_account='+aid,'btn primary')));
    }else if(tab==='memory'){

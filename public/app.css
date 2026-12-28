@@ -737,3 +737,7 @@ button.gd-card{cursor:pointer}
 .gf-drive p{flex-basis:100%;margin:0}
 .err-text{color:var(--bad,#b91c1c)}
 @media (max-width:600px){.gd-add{grid-template-columns:1fr}.gd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-filters select{flex:1 1 45%}}
+
+/* Brand Kit: logo stamp toggle */
+.ab-stamp-toggle{display:flex;align-items:center;gap:10px;margin:6px 0 10px;cursor:pointer}
+.ab-stamp-toggle input{flex:0 0 auto;width:20px;height:20px;margin:0}

@@ -11,6 +11,7 @@ import {CAPTION_SHAPE} from './caption-policy.js';
 import {fillPostingTimes,perDayFor} from '../../public/schedule-times.js';
 import {accountSpecialistContext,ACCOUNT_SPECIALIST_POLICY} from './account-specialist.js';
 import {composeProtectedAssets,protectedLayout,LOGO_PLACEMENTS,isHex} from './protected-composition.js';
+import {getStamp,brandLogoMediaIds} from './logo-stamp.js';
 import {ASSET_PRESERVATION} from './brand-asset-policy.js';
 import {instagramVisualContext} from './visual-context.js';
 import fs from 'node:fs';
@@ -218,8 +219,19 @@ function inheritedReferenceRoles(r, ids) {
 async function referenceBytes(user,r) {
   const {ids}=validateReferences(user,parseJSON(r.reference_media_ids,[]),r.reference_notes,parseJSON(r.reference_roles,{}),parseJSON(r.reference_media_ids,[]));
   const refs=[];
-  for(const mid of ids){
-    const m=media.getMedia(mid),role=parseJSON(r.reference_roles,{})[mid]||'visual';
+  // The copy of the logo saved when the draft was created used to win: a logo
+  // removed from the Brand Kit kept being stamped on every later image. When
+  // the account's Brand Kit has logos, those are used as they are now (all its
+  // colour variants); a draft's own logo only counts when the Brand Kit has
+  // none. No logo at all when the account turned the logo stamp off.
+  const stampAccount=parseJSON(r.targets,[])[0]?.account_id||null;
+  const stamp=stampAccount?getStamp(stampAccount):null;
+  const kitIds=stampAccount&&stamp.enabled?brandLogoMediaIds(stampAccount).slice(0,3):[];
+  const kitLogos=!stampAccount?null:!stamp.enabled?[]:kitIds.length?kitIds:null;
+  const roleOf=mid=>kitLogos&&kitLogos.includes(mid)?'logo':parseJSON(r.reference_roles,{})[mid]||'visual';
+  const order=kitLogos?[...ids.filter(mid=>(parseJSON(r.reference_roles,{})[mid]||'visual')!=='logo'&&!kitLogos.includes(mid)),...kitLogos]:ids;
+  for(const mid of order){
+    const m=media.getMedia(mid),role=roleOf(mid);
     const asset=one("SELECT id FROM account_brand_assets WHERE media_id=? AND account_id IN (SELECT json_extract(value,'$.account_id') FROM json_each(?)) LIMIT 1",mid,r.targets);
     const presentation=role==='product'?(asset?assetMetadata(asset.id).presentation:'mockup'):'exact';
     const prepared=['logo','product'].includes(role)?await prepareBrandImage(m,role):null;
@@ -380,7 +392,13 @@ async function processRunInner(user, rid) {
           const original=media.getMedia(mids[i]);
           slideRefs.push({mime:'image/jpeg',buffer:await sharp(original.path).resize({width:1536,height:1536,fit:'inside',withoutEnlargement:true}).flatten({background:'#ffffff'}).jpeg({quality:90}).toBuffer()});
         }
-        const logoPlacement=logoPlacements.includes(plan.slides[i].logo_placement)?plan.slides[i].logo_placement:'top-right';
+        const stampCfg=getStamp(parseJSON(row.targets,[])[0]?.account_id||'');
+        const logoFixed=stampCfg.position!=='auto';
+        const logoPlacement=logoFixed?stampCfg.position:logoPlacements.includes(plan.slides[i].logo_placement)?plan.slides[i].logo_placement:'top-right';
+        // Several Brand Kit logos are colour variants chosen by contrast, so the
+        // model's single tint and watermark fade would undo that choice.
+        const variants=protectedAssets.filter(ref=>ref.role==='logo').length>1;
+        const stampOpts={logoPlacement,logoFixed,logoWidthPct:stampCfg.width_pct,logoTint:!variants&&isHex(plan.slides[i].logo_tint)?plan.slides[i].logo_tint:'',logoSoft:!variants&&plan.slides[i].logo_soft===true};
         const story = row.image_format === 'story';
         const photoRefs=refs.filter(ref=>ref.role==='photo');
         if(photoRefs.length){
@@ -388,7 +406,7 @@ async function processRunInner(user, rid) {
           // the title and the logo. No AI image model, nothing redrawn.
           const photo=photoRefs[i%photoRefs.length];
           const slide=await composePhotoSlide(media.getMedia(photo.media_id).path,{story,title:i===0?plan.title:'',overlay:'#000000'});
-          const composed=await composeProtectedAssets(slide.buffer,protectedAssets.filter(ref=>ref.role==='logo'),{logoPlacement,logoTint:isHex(plan.slides[i].logo_tint)?plan.slides[i].logo_tint:'',logoSoft:plan.slides[i].logo_soft===true});
+          const composed=await composeProtectedAssets(slide.buffer,protectedAssets.filter(ref=>ref.role==='logo'),stampOpts);
           steps.image.original_photos??={};steps.image.original_photos[i]={media_id:photo.media_id};
           if(composed.logo){steps.image.logo_placement??={};steps.image.logo_placement[i]=composed.logo;}
           const image=await media.saveBuffer(user.id,composed.buffer,{inLibrary:false,originalName:`${rid}-slide-${i + 1}`});
@@ -398,10 +416,10 @@ async function processRunInner(user, rid) {
           run('UPDATE generator_runs SET media_ids=?,steps=?,updated_at=? WHERE id=?',JSON.stringify(mids),JSON.stringify(steps),now(),rid);
           continue;
         }
-        const result = await generateImage({ ...a, aspect: story ? 'story' : 'square', key: keyOf(user.id, a.provider), references:slideRefs, prompt: buildImagePrompt({story,instructions:a.instructions,direction:artworkDirection,artDirection:plan.art_direction,accounts:steps.account_specialization.accounts,layout:protectedAssets.length?protectedLayout(protectedAssets,hasVisualReference,logoPlacement):hasVisualReference?'Inspect the attached visual references first and match their design direction closely.':'',title:plan.title,brief:row.brief,episode:row.story_episode,slideIndex:i,slideCount:row.slide_count,slidePrompt:plan.slides[i].prompt,designReason:plan.slides[i].design_reason||'',revision:redoPrompt||'',language}) });
+        const result = await generateImage({ ...a, aspect: story ? 'story' : 'square', key: keyOf(user.id, a.provider), references:slideRefs, prompt: buildImagePrompt({story,instructions:a.instructions,direction:artworkDirection,artDirection:plan.art_direction,accounts:steps.account_specialization.accounts,layout:protectedAssets.length?protectedLayout(protectedAssets,hasVisualReference,logoPlacement,stampCfg.width_pct):hasVisualReference?'Inspect the attached visual references first and match their design direction closely.':'',title:plan.title,brief:row.brief,episode:row.story_episode,slideIndex:i,slideCount:row.slide_count,slidePrompt:plan.slides[i].prompt,designReason:plan.slides[i].design_reason||'',revision:redoPrompt||'',language}) });
         checkpoint(user, rid);
         if (story) result.buffer = await sharp(result.buffer).resize(1080, 1920, { fit: 'cover', position: 'centre' }).png().toBuffer();
-        const composed=await composeProtectedAssets(result.buffer,protectedAssets,{logoPlacement,logoTint:isHex(plan.slides[i].logo_tint)?plan.slides[i].logo_tint:'',logoSoft:plan.slides[i].logo_soft===true});
+        const composed=await composeProtectedAssets(result.buffer,protectedAssets,stampOpts);
         steps.image.protected_placements??={};steps.image.protected_placements[i]=composed.placements;
         if(composed.logo){steps.image.logo_placement??={};steps.image.logo_placement[i]=composed.logo;}
         const image = await media.saveBuffer(user.id, composed.buffer, { inLibrary: false, originalName: `${rid}-slide-${i + 1}` });

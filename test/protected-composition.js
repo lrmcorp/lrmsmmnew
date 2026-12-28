@@ -167,3 +167,28 @@ test('logo cutouts clear enclosed white letter counters while product cutouts ke
   assert.ok(center[1]>150&&center[0]<100,'the final JPEG shows slide color through the letter counter');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('Brand Kit logo variants: the one contrasting with the background is stamped, at a fixed share of the width in a fixed corner',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'stamp-'));
+ try{
+  // Two square monograms with transparent margins: brown for light backgrounds, cream for dark ones.
+  const mono=async color=>sharp({create:{width:400,height:400,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).composite([{input:await sharp({create:{width:300,height:300,channels:3,background:color}}).png().toBuffer(),left:50,top:50}]).png().toBuffer();
+  fs.writeFileSync(path.join(dir,'brown.png'),await mono('#5a3a22'));fs.writeFileSync(path.join(dir,'cream.png'),await mono('#f3e6cf'));
+  const logos=[{role:'logo',media_id:'brown',path:path.join(dir,'brown.png')},{role:'logo',media_id:'cream',path:path.join(dir,'cream.png')}];
+  const opts={logoPlacement:'bottom-right',logoFixed:true,logoWidthPct:11};
+  const light=await sharp({create:{width:1080,height:1080,channels:3,background:'#f7f3ec'}}).png().toBuffer();
+  const dark=await sharp({create:{width:1080,height:1080,channels:3,background:'#1c1a18'}}).png().toBuffer();
+  const a=await composeProtectedAssets(light,logos,opts),b=await composeProtectedAssets(dark,logos,opts);
+  assert.equal(a.placements.length,1,'exactly one mark, never both variants');
+  assert.equal(a.placements[0].media_id,'brown','dark mark on a light image');
+  assert.equal(b.placements[0].media_id,'cream','light mark on a dark image');
+  const box=a.placements[0];
+  assert.ok(Math.abs(box.width-1080*.11)<=2,`about 11% of the width, got ${box.width}`);
+  assert.ok(Math.abs(box.left+box.width-1080*.95)<=2&&Math.abs(box.top+box.height-1080*.95)<=2,'bottom-right corner, 5% in');
+  assert.equal(a.logo.moved,false,'a fixed corner is not moved');
+  // Busy fixed corner stays put; automatic mode may move.
+  const busy=await sharp({create:{width:1080,height:1080,channels:3,background:'#f7f3ec'}}).composite([{input:await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#fff"/>'+Array.from({length:40},(_,i)=>`<rect x="${i*10}" y="0" width="5" height="200" fill="#000"/>`).join('')+'</svg>')).png().toBuffer(),left:680,top:880}]).png().toBuffer();
+  assert.equal((await composeProtectedAssets(busy,logos,opts)).logo.applied,'bottom-right');
+  // The stored source files are never changed.
+  assert.deepEqual(fs.readFileSync(path.join(dir,'brown.png')),await mono('#5a3a22'));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
