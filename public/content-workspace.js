@@ -328,10 +328,10 @@ async function openEditor(original) {
 }
 
   const keyHandler=e=>{if(document.querySelector('dialog[open]')||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;if(e.key==='ArrowRight'||e.key==='ArrowDown'){e.preventDefault();move(1);}if(e.key==='ArrowLeft'||e.key==='ArrowUp'){e.preventDefault();move(-1);}if(e.key.toLowerCase()==='e'&&find())openEditor(find());if(e.key.toLowerCase()==='x'&&find()){chosen.has(activeId)?chosen.delete(activeId):chosen.add(activeId);drawBulk();}if(e.key.toLowerCase()==='a'&&find()?.status==='review')approve([find()]);else if(e.key.toLowerCase()==='a'&&find()?.status==='concept_review')approveConcepts([find()]);if(e.key.toLowerCase()==='s'&&find()){chosen.delete(activeId);move(1);}};document.addEventListener('keydown',keyHandler);draw();if(q.get('item')||q.get('id'))await openEditor(find());lastSig=JSON.stringify(s);
-  root.addEventListener('pointerdown',()=>{pressing=true;});document.addEventListener('pointerup',()=>setTimeout(()=>{pressing=false;},400));
+  const releasePress=()=>setTimeout(()=>{pressing=false;},400);root.addEventListener('pointerdown',()=>{pressing=true;});document.addEventListener('pointerup',releasePress);
   // Poll every 5 s while something is being produced, every 30 s otherwise.
   let ticks=0;const timer=setInterval(()=>{ticks++;const active=(s.runs||[]).some(r=>['queued','running'].includes(r.status));if(active||ticks%6===0)refresh();},5000);
-  return {element:root,dispose:async()=>{stopped=true;clearInterval(timer);document.removeEventListener('keydown',keyHandler);for(const saver of drawerSaves){await saver.flush();if(saver.error)throw new Error('Changes have not been saved. Retry saving before leaving the page.');}fullImageDialog?.close();document.querySelectorAll('dialog.rd-drawer[open],dialog.df-approval-dialog[open],dialog.df-approval-result-dialog[open]').forEach(d=>d.close());}};
+  return {element:root,dispose:async()=>{stopped=true;clearInterval(timer);document.removeEventListener('keydown',keyHandler);document.removeEventListener('pointerup',releasePress);for(const saver of drawerSaves){await saver.flush();if(saver.error)throw new Error('Changes have not been saved. Retry saving before leaving the page.');}fullImageDialog?.close();document.querySelectorAll('dialog.rd-drawer[open],dialog.df-approval-dialog[open],dialog.df-approval-result-dialog[open]').forEach(d=>d.close());}};
  }
  return {drafts,session,cost,errorBox,data,stateOf,card,roles,field,B,link,local,iso,today};
 }
