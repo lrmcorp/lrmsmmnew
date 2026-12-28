@@ -17,7 +17,7 @@ const sharp = (await import('sharp')).default;
 const image = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#4c8' } }).png().toBuffer();
 const realFetch = globalThis.fetch;
 let providerCalls = [], failImage = false, malformed = false, gate = null, blocked = null, failAfterSlide = 0, imageCalls = 0;
-let catalogReads=0;
+let catalogReads=0, truncateConcept=0;
 const secret = 'fixture-secret-DO-NOT-EXPOSE';
 const parseJSON2 = value => { try { return JSON.parse(value); } catch { return []; } };
 // Intercept only official provider origins; application HTTP still exercises Express/auth/SQLite.
@@ -39,6 +39,9 @@ globalThis.fetch = async (url, opts) => {
   if (system.includes('distinct content ideas')) {
     const n=Number(system.match(/Exactly (\d+) distinct/)[1]);
     text=JSON.stringify({contents:Array.from({length:n},(_,i)=>({title:'Topic '+(i+1),brief:'Unique wellness angle '+(i+1)}))});
+  } else if (system.includes('Return ONLY JSON') && truncateConcept > 0) {
+    truncateConcept--;
+    return Response.json({ choices: [{ message: { content: '{"title":"Camp' }, finish_reason: 'length' }], usage: { total_tokens: 42 } });
   } else if (system.includes('Return ONLY JSON')) {
     const n = Number(system.match(/Exactly (\d+) slides/)[1]);
     text = malformed==='null'?'null':malformed==='null-slide'?JSON.stringify({caption:'Valid caption',slides:[null]}):(malformed&&malformed!=='no-art-direction') ? '{malformed' : JSON.stringify({ title: 'Campaign', caption: 'Final caption', ...(system.includes('Final visual concept only')&&malformed!=='no-art-direction'?{art_direction:{palette:'Warm peach to lilac gradient with deep plum headline text',background:'Soft studio wall with a gentle arch and window light',typography:'High-contrast editorial serif headline over a small sans supporting line',composition:'One hero subject at lower right, upper half deliberately empty',lighting:'Low directional sun with long soft shadows and a glossy finish',avoid:'Flat-lay props, catalog grids and crowded surfaces'},}:{}), slides: Array.from({ length: n }, (_, i) => ({ prompt: 'Green brand image slide ' + (i + 1),...(system.includes('Final visual concept only')?{logo_placement:'top-center',logo_tint:'#7b4a86',logo_soft:true,design_reason:'The approved brand palette and subject sit around a central header.'}:{}) })) });
@@ -767,6 +770,41 @@ test('personal credentials, provider contracts, durable pipeline and final hando
       gen.runGeneratorTick(); await gen.waitGenerator();
       assert.equal(gen.getRun(user, stale.id).status, 'failed'); assert.equal(providerCalls.length, callsBefore);
       gen.cancelRun(user, stale.id);
+    });
+    await t.test('a concept answer cut off at the token limit is retried once with a larger budget', async()=>{
+      providerCalls=[];truncateConcept=1;
+      setAssignments(user.id,['ig-generator','ig-second']);
+      const r=gen.createRun(user,{request_id:'trunc-1',brief:'Truncation check',account_ids:['ig-generator'],slide_count:1,confirm_cost:true});
+      gen.runGeneratorTick();await gen.waitGenerator();const out=gen.getRun(user,r.id);
+      assert.notEqual(out.status,'failed',JSON.stringify(out.error));
+      assert.equal(truncateConcept,0);
+      const sysOf=b=>String(b?.system||b?.messages?.[0]?.content||b?.systemInstruction?.parts?.[0]?.text||b?.instructions||'');
+      const budgetOf=b=>b?.max_completion_tokens??b?.max_tokens??b?.generationConfig?.maxOutputTokens;
+      const concept=providerCalls.filter(c=>sysOf(c.body).includes('Return ONLY JSON'));
+      assert.ok(concept.length>=2,'concept was asked twice');
+      assert.ok(budgetOf(concept[1].body)>budgetOf(concept[0].body),'the retry asks for more room');
+      assert.match(sysOf(concept[1].body),/PREVIOUS ANSWER WAS CUT OFF/);
+      assert.equal(out.steps.concept.retried.reason,'truncated');
+      gen.cancelRun(user,r.id);
+    });
+    await t.test('DeepSeek gets a thinking allowance on top of the answer budget and reports truncation', async()=>{
+      const prev=globalThis.fetch;let sent=null;
+      globalThis.fetch=async(url,opts)=>{if(String(url).startsWith('https://api.deepseek.com')){sent=JSON.parse(opts.body);return Response.json({choices:[{message:{content:'{"a":'},finish_reason:'length'}]});}return prev(url,opts);};
+      try{
+        const r=await generateText({provider:'deepseek',model:'deepseek-flash',key:'k',system:'s',prompt:'p',maxTokens:3000,jsonSchema:{type:'object'}});
+        assert.equal(sent.max_tokens,3000+16000);assert.equal(r.truncated,true);
+      }finally{globalThis.fetch=prev;}
+    });
+    await t.test('the active-draft limit is per account and failed drafts do not count', async()=>{
+      setAssignments(user.id,['ig-generator','ig-second']);
+      const made=[];const mk=(aid,i)=>{const r=gen.createRun(user,{request_id:`lim-${aid}-${i}`,brief:'Limit '+i,account_ids:[aid],slide_count:1,confirm_cost:true});made.push(r.id);return r;};
+      const already=all("SELECT targets FROM generator_runs WHERE user_id=? AND status IN ('queued','running','concept_review','review')",user.id).filter(r=>r.targets.includes('ig-generator')).length;
+      for(let i=already;i<40;i++)mk('ig-generator',i);
+      assert.throws(()=>mk('ig-generator',99),e=>e.code==='generator_limit'&&/per account/.test(e.message)&&/Failed drafts do not count/.test(e.message));
+      mk('ig-second',0);
+      run("UPDATE generator_runs SET status='failed' WHERE id=?",made[0]);
+      mk('ig-generator',100);
+      for(const id of made)try{gen.cancelRun(user,id);}catch{}
     });
   } finally { globalThis.fetch = realFetch; await gen.waitGenerator(); await new Promise(r => server.close(r)); fs.rmSync(tmp, { recursive: true, force: true }); }
 });

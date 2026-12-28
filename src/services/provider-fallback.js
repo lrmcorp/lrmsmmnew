@@ -28,7 +28,9 @@ export function fallbacksAfter(kind, primary) {
 // Refusals that a different provider must not paper over: the plan is the
 // Owner's alone, so a representative's request is refused, not rerouted.
 // (Fallbacks also only ever use the requesting user's own saved keys.)
-const NOT_FALLBACKABLE = new Set(['plans_owner_only']);
+// A reply cut off at the token limit is retried on the same model with a larger
+// budget by the concept stages, not handed to another provider.
+const NOT_FALLBACKABLE = new Set(['plans_owner_only', 'provider_truncated']);
 
 const modelFor = (provider, kind, opts) => kind === 'image'
   ? PROVIDERS[provider].imageModel

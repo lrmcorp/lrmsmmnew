@@ -105,6 +105,11 @@ export async function geminiModels(key,{refresh=false}={}) {
  modelCatalogs.set(cacheKey,{value,expires:Date.now()+5*60_000});return value;
 }
 
+// deepseek-flash thinks before answering by default, and the chain of thought
+// counts against max_tokens (API docs, Thinking Mode). A budget sized for the
+// answer alone ran out mid-JSON, so the thinking gets its own allowance on top.
+// Maximum output is 384K, far above this.
+const DEEPSEEK_THINKING_ALLOWANCE = 16000;
 export async function generateText({ provider, model, key, system, prompt, images = [], imageDetail = 'low', maxTokens = 2400, jsonSchema = null }) {
   let result, text;
   if (provider === PLANS_PROVIDER) {
@@ -131,7 +136,7 @@ export async function generateText({ provider, model, key, system, prompt, image
     // JSON mode is json_object (no strict schema), so the schema travels in the
     // system prompt; the stage still validates what comes back.
     const sys = `${system}${blind}${jsonSchema ? `\nReturn ONLY one JSON object, no prose and no code fence, that matches this JSON Schema exactly:\n${JSON.stringify(jsonSchema)}` : ''}`;
-    result = await jsonRequest('https://api.deepseek.com/chat/completions', { Authorization: `Bearer ${key}` }, { model, max_tokens: maxTokens, messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }], ...(jsonSchema ? { response_format: { type: 'json_object' } } : {}) });
+    result = await jsonRequest('https://api.deepseek.com/chat/completions', { Authorization: `Bearer ${key}` }, { model, max_tokens: maxTokens + DEEPSEEK_THINKING_ALLOWANCE, messages: [{ role: 'system', content: sys }, { role: 'user', content: prompt }], ...(jsonSchema ? { response_format: { type: 'json_object' } } : {}) });
     text = result.choices?.[0]?.message?.content;
   } else if (provider === 'anthropic') {
     result = await jsonRequest('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, { model, ...(jsonSchema?{tools:[{name:'submit_content_plan',description:'Return the structured content plan.',input_schema:jsonSchema}],tool_choice:{type:'tool',name:'submit_content_plan'}}:{}), max_tokens: maxTokens, system, messages: [{ role: 'user', content: [...images.map(x => ({ type: 'image', source: { type: 'base64', media_type: x.mime, data: x.data } })), { type: 'text', text: prompt }] }] });
@@ -141,8 +146,15 @@ export async function generateText({ provider, model, key, system, prompt, image
     result = await jsonRequest(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key }, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }, ...images.map(x => ({ inlineData: { mimeType: x.mime, data: x.data } }))] }], generationConfig: { maxOutputTokens: Math.max(4096, maxTokens), ...(jsonSchema?{responseMimeType:'application/json',responseJsonSchema:jsonSchema}:{}) } });
     text = result.candidates?.[0]?.content?.parts?.filter(p => p.text).map(p => p.text).join('\n');
   } else throw err(400, 'provider_invalid', "Unsupported provider.");
-  if (typeof text !== 'string' || !text.trim() || text.length > 40000) throw err(502, 'provider_response_invalid', "Provider did not return usable text.");
-  return { text, usage: result.usage || result.usageMetadata || null };
+  // A reply that stopped at the token limit is incomplete JSON for the stages
+  // that ask for it; callers retry with more room when this is set.
+  const stop = result?.choices?.[0]?.finish_reason || result?.stop_reason || result?.candidates?.[0]?.finishReason || result?.incomplete_details?.reason || '';
+  const truncated = ['length', 'max_tokens', 'MAX_TOKENS', 'max_output_tokens'].includes(stop);
+  if (typeof text !== 'string' || !text.trim() || text.length > 40000) {
+    if (truncated) throw err(422, 'provider_truncated', "The model used its whole answer budget before finishing.");
+    throw err(502, 'provider_response_invalid', "Provider did not return usable text.");
+  }
+  return { text, usage: result.usage || result.usageMetadata || null, truncated };
 }
 
 export async function generateImage({ provider, model, key, prompt, references = [], aspect = 'square' }) {
