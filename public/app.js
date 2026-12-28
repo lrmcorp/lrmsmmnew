@@ -1780,8 +1780,25 @@ async function uploadFile(file, {
   return m;
 }
 async function pickMedia(onDone) {
-  const lib = await allMedia(api);
+  // Team uploads plus this member's own AI results (generator slides), so a
+  // generated image can become a slide in another post or carousel.
+  const [library, runs] = await Promise.all([allMedia(api), api('GET', '/v1/generator/runs').catch(() => ({ data: [] }))]);
+  const seen = new Set(library.data.map(m => m.id));
+  const aiItems = [];
+  for (const r of runs.data || []) (r.media || []).forEach((m, i) => {
+    if (!m?.url || m.status !== 'ready' || seen.has(m.id)) return;
+    seen.add(m.id);
+    const who = (r.targets || []).map(t => '@' + (state.accounts.find(a => a.id === t.account_id)?.username || t.account_id)).join(', ');
+    aiItems.push({ ...m, ai: true, label: `${r.title || r.id} · slide ${i + 1}`, who });
+  });
+  const lib = { data: [...library.data, ...aiItems] };
+  let source = 'all';
   const chosen = [];
+  const tabs = h('div', { class: 'row', role: 'group', 'aria-label': 'Media source' });
+  const drawTabs = () => tabs.replaceChildren(...[['all', 'All', lib.data.length], ['upload', 'Team uploads', library.data.length], ['ai', 'AI results', aiItems.length]].map(([id, text, n]) => h('button', {
+    type: 'button', class: 'btn sm' + (source === id ? ' on' : ''), 'aria-pressed': String(source === id),
+    onclick: () => { source = id; drawTabs(); for (const cell of grid.children) cell.hidden = !(source === 'all' || (source === 'ai') === (cell.dataset.source === 'ai')); }
+  }, `${text} ${n}`)));
   const grid = h('div', {
     class: 'mgrid'
   }, lib.data.map(m => {
@@ -1806,9 +1823,11 @@ async function pickMedia(onDone) {
       alt: m.alt_text || ''
     })), h('div', {
       class: 'info'
-    }, m.type === 'video' ? t("ui.sweep.14", {
+    }, m.ai ? h('span', { title: m.label }, h('b', {}, 'AI · '), m.who || m.label) : m.type === 'video' ? t("ui.sweep.14", {
       "0": Math.round((m.duration_ms || 0) / 1000)
     }) : `${m.width}×${m.height}`));
+    cell.dataset.source = m.ai ? 'ai' : 'upload';
+    if (m.ai) cell.setAttribute('aria-label', `AI result: ${m.label}${m.who ? ', ' + m.who : ''}`);
     function toggle() {
       const i = chosen.indexOf(m);
       i >= 0 ? chosen.splice(i, 1) : chosen.push(m);
@@ -1816,6 +1835,7 @@ async function pickMedia(onDone) {
     }
     return cell;
   }));
+  drawTabs();
   const prog = h('div', {
     class: 'progress'
   }, h('i'));
@@ -1859,7 +1879,7 @@ async function pickMedia(onDone) {
       const picked = await drivePickDialog({ h, api, toast, errMsg, modal, accounts: () => state.accounts });
       if (picked?.length) { d.close(); onDone([...chosen, ...picked]); }
     }
-  }, 'Google Drive folders'), input, prog), lib.data.length ? grid : h('p', {
+  }, 'Google Drive folders'), input, prog), lib.data.length ? [tabs, grid] : h('p', {
     class: 'muted'
   }, t("ui.copy.0115"))), [h('button', {
     class: 'btn',

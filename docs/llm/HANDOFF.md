@@ -222,6 +222,22 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### AI results in the media picker; full-size download (2026-12-28)
+
+- The shared media picker (`pickMedia` in `public/app.js`, used by New Post
+  "Add photo or video", the draft editor "Add media" and "Replace with photo")
+  now also lists the member's own generator slides (from `/v1/generator/runs`),
+  with tabs All · Team uploads · AI results. Posts and drafts already accepted a
+  member's own media, so no server change was needed for reuse.
+- `GET /v1/media/:id/download` serves the full-size file as an attachment: the
+  original upload bytes when kept (`source_path`, e.g. a PNG), otherwise the
+  stored file (AI results are full-size JPEG). Visible to the owner of the file,
+  library media, or Brand Kit media of an assigned account. Media Library detail
+  has a "Download original" button.
+- Tested: browser at 375px (picker tabs, keyboard selection, slide added to the
+  post, download from Media Library) and an automated download test. AI results
+  of other members are not listed (generator jobs stay private).
+
 ### Logo stamp from the current Brand Kit, per account (2026-12-28)
 
 Reported on @maplejoy.kids: generated images kept the old small colourful logo
