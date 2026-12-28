@@ -52,11 +52,11 @@ const PREFER_CALMER_BY=5;
 const CORNER_PLACEMENTS=Object.keys(LOGO_BOXES).filter(k=>k!=='hero-center');
 const pct=value=>Math.round(value*100);
 
-export function protectedLayout(assets,hasVisualReference=false,logoPlacement='top-right'){
+export function protectedLayout(assets,hasVisualReference=false,logoPlacement='top-right',logoWidthPct=null){
  const logo=assets.some(a=>a.role==='logo'),exact=assets.some(a=>a.role==='product');
  const logoArea=LOGO_AREAS[logoPlacement]||LOGO_AREAS['top-right'];
  return [hasVisualReference?'REFERENCE PRIORITY: Build the slide from the attached visual references. Match their observable palette, background treatment, subject scale and placement, typography hierarchy, spacing and lighting. Preserve that design language across the campaign while adapting content to this slide; avoid a generic product-ad layout.':'',
-  logo?`The server will place the original logo in the ${logoArea} of the finished image, within a ${pct(boxOf(logoPlacement).width)}% wide area roughly ${pct(boxOf(logoPlacement).top)}–${pct(boxOf(logoPlacement).top+boxOf(logoPlacement).height)}% from the top.${logoPlacement==='hero-center'?' This slide is built around the mark: it is the largest element and the focal point, so hold the centre of the frame completely empty for it and let the scene, light and any subject arrange themselves around that space. Any eyebrow line sits above it and any supporting line below it, both much smaller than the mark.':''} The mark is a small signature at that size, not a banner: leave it that clear area and no more, and do not open an oversized empty band or a dedicated header strip for it. Treat this location and any headline as one editorial header, with aligned spacing, a shared palette and a calm background that gives the supplied logo colors clear contrast. That area must contain no lettering, headline, face, hand or product detail whatsoever: start the headline below it or place it on the opposite side, because the logo is stamped over whatever you draw there. Compose the headline and scene around it.
+  logo?`The server will place the original logo in the ${logoArea} of the finished image, ${Number.isFinite(logoWidthPct)&&logoWidthPct>0?`about ${logoWidthPct}% of the image width and up to as tall, set 5% in from the edges`:`within a ${pct(boxOf(logoPlacement).width)}% wide area roughly ${pct(boxOf(logoPlacement).top)}–${pct(boxOf(logoPlacement).top+boxOf(logoPlacement).height)}% from the top`}.${logoPlacement==='hero-center'?' This slide is built around the mark: it is the largest element and the focal point, so hold the centre of the frame completely empty for it and let the scene, light and any subject arrange themselves around that space. Any eyebrow line sits above it and any supporting line below it, both much smaller than the mark.':''} The mark is a small signature at that size, not a banner: leave it that clear area and no more, and do not open an oversized empty band or a dedicated header strip for it. Treat this location and any headline as one editorial header, with aligned spacing, a shared palette and a calm background that gives the supplied logo colors clear contrast. That area must contain no lettering, headline, face, hand or product detail whatsoever: start the headline below it or place it on the opposite side, because the logo is stamped over whatever you draw there. Compose the headline and scene around it.
 NO SECOND BRAND MARK: the server stamps the one official logo after generation, so any brand lettering you draw becomes a duplicate in the finished slide. Do not draw the brand name, a wordmark or a logo lockup anywhere as a design element: not in a corner, header, badge, watermark, caption or sign-off. The brand name may appear only where it is genuinely printed on the physical product or its packaging within the scene. The attached style references were made by this same brand and therefore show its wordmark: that is the part the server supplies, so treat the position it occupies as reserved empty space and reproduce only its placement, scale and spacing, never its lettering.`:'',
   exact?'Products explicitly set to EXACT CUTOUT receive an original-source overlay; reserve a clean lower area for those products.':'',
   'Products in PRODUCT MOCKUP mode must be rendered naturally in the approved scene, never as a pasted photo or catalog rectangle. Preserve recognizable product details and flag any uncertainty for review.'].filter(Boolean).join(' ');
@@ -95,16 +95,64 @@ export async function resolveLogoPlacement(background,requested='top-right'){
  return {requested:slot,applied,moved,occupied,still_occupied:readings[applied]>BUSY_STDEV,readings};
 }
 
+// Mean brightness (0-255) of the visible pixels of a cutout, weighted by alpha.
+async function cutoutLuminance(path){
+ const {data}=await sharp(path).ensureAlpha().resize({width:96,height:96,fit:'inside'}).raw().toBuffer({resolveWithObject:true});
+ let sum=0,weight=0;
+ for(let i=0;i<data.length;i+=4){const a=data[i+3]/255;if(a<.2)continue;sum+=a*(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2]);weight+=a;}
+ return weight?sum/weight:128;
+}
+async function regionLuminance(background,box){
+ const pixels=await sharp(background).extract(box).greyscale().raw().toBuffer();
+ let sum=0;for(const v of pixels)sum+=v;return pixels.length?sum/pixels.length:128;
+}
+// Fixed-size mark in a corner, sized to a share of the image width.
+function fixedLogoBox(slot,width,height,info){
+ const margin=Math.round(width*.05);
+ const [row,column]=slot==='hero-center'?['middle','center']:String(slot).split('-');
+ const left=column==='left'?margin:column==='center'?Math.round((width-info.width)/2):width-margin-info.width;
+ const top=row==='top'?margin:row==='middle'?Math.round((height-info.height)/2):height-margin-info.height;
+ return {left:Math.max(0,left),top:Math.max(0,top)};
+}
+
 // Identity assets never pass through generative repainting in the final output.
 // Prepared cutout bounds/alpha are retained; only proportional resizing/positioning.
-export async function composeProtectedAssets(background,assets,{logoPlacement='top-right',logoTint='',logoSoft=false}={}){
+// Several logo assets are colour variants of one mark (for example a dark
+// monogram for light backgrounds and a light one for dark backgrounds): exactly
+// one is stamped, the one that contrasts most with the background behind it.
+// logoWidthPct sizes the mark to that share of the image width; logoFixed keeps
+// the requested corner instead of moving to a calmer one.
+export async function composeProtectedAssets(background,assets,{logoPlacement='top-right',logoTint='',logoSoft=false,logoWidthPct=null,logoFixed=false}={}){
  if(!assets.length)return {buffer:background,placements:[],logo:null};
  const meta=await sharp(background).metadata(),width=meta.width,height=meta.height;
- const logoCheck=assets.some(a=>a.role==='logo')?await resolveLogoPlacement(background,logoPlacement):null;
+ const logos=assets.filter(a=>a.role==='logo');
+ const logoCheck=logos.length?(logoFixed?{requested:logoPlacement,applied:logoPlacement,moved:false,fixed:true}:await resolveLogoPlacement(background,logoPlacement)):null;
  const placement=logoCheck?logoCheck.applied:logoPlacement;
+ const sized=Number.isFinite(logoWidthPct)&&logoWidthPct>0;
+ const fit=async path=>sharp(path).rotate().resize(sized?{width:Math.max(1,Math.round(width*logoWidthPct/100)),height:Math.round(height*.3),fit:'inside'}:{width:Math.max(1,Math.floor(width*boxOf(placement).width)),height:Math.max(1,Math.floor(height*boxOf(placement).height)),fit:'inside',withoutEnlargement:true}).png().toBuffer({resolveWithObject:true});
+ if(logos.length>1){
+  // Measure the background where the mark will sit and keep the variant whose
+  // brightness differs from it the most.
+  let best=null;
+  for(const logo of logos){
+   const {info}=await fit(logo.path);
+   const at=sized?fixedLogoBox(placement,width,height,info):(()=>{const b=slotBox(placement,width,height);return {left:b.left,top:b.top};})();
+   const box={left:at.left,top:at.top,width:Math.max(1,Math.min(info.width,width-at.left)),height:Math.max(1,Math.min(info.height,height-at.top))};
+   const contrast=Math.abs(await regionLuminance(background,box)-await cutoutLuminance(logo.path));
+   if(!best||contrast>best.contrast)best={logo,contrast};
+  }
+  assets=[...assets.filter(a=>a.role!=='logo'),best.logo];
+  if(logoCheck)logoCheck.variant={media_id:best.logo.media_id,contrast:Math.round(best.contrast),of:logos.length};
+ }
  const placements=[],overlays=[];
  for(const role of ['product','logo']){
   const sources=assets.filter(a=>a.role===role),n=sources.length;if(!n)continue;
+  if(role==='logo'&&sized){
+   const source=sources[0],{data,info}=await fit(source.path),{left,top}=fixedLogoBox(placement,width,height,info);
+   const treated=await treatCutout(data,{tint:logoTint,opacity:logoSoft?WATERMARK_ALPHA:1});
+   overlays.push({input:treated,left,top});placements.push({media_id:source.media_id,role,left,top,width:info.width,height:info.height,tint:isHex(logoTint)?logoTint:null,soft:!!logoSoft,width_pct:logoWidthPct});
+   continue;
+  }
   const margin=width*.06,gap=width*.025;
   const logo=role==='logo';
   const box=boxOf(placement);

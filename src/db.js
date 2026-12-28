@@ -228,6 +228,8 @@ if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === 'brand
 for (const [column, definition] of [['refresh_token_enc', 'TEXT'], ['access_expires_at', 'TEXT']]) {
   if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === column)) db.exec(`ALTER TABLE accounts ADD COLUMN ${column} ${definition}`);
 }
+// Logo stamp settings per account (2026-12-28): enabled, position, width_pct.
+if (!db.prepare('PRAGMA table_info(accounts)').all().some(c => c.name === 'logo_stamp')) db.exec('ALTER TABLE accounts ADD COLUMN logo_stamp TEXT');
 if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'hrd_units')) db.exec('ALTER TABLE users ADD COLUMN hrd_units TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS user_account_denies (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

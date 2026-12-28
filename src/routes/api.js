@@ -29,6 +29,7 @@ import { audit, listAudit } from '../services/audit.js';
 import { bus } from '../services/events.js';
 import { stats as webhookStats, verifyTokenInfo, setVerifyToken } from './webhooks.js';
 import { config } from '../config.js';
+import * as logoStamp from '../services/logo-stamp.js';
 import * as storytelling from '../services/storytelling.js';
 import * as generator from '../services/generator.js';
 import * as plans from '../llm/plans.js';
@@ -147,6 +148,8 @@ api.delete('/generator/accounts/:id/memory-sessions/:sid',sessionOnly,(req,res)=
 api.delete('/generator/accounts/:id/memory-sessions/:sid/memories/:eid',sessionOnly,(req,res)=>{const p=storytelling.deleteMemory(U(req),req.params.id,req.params.sid,req.params.eid);audit(req.auth,'story.memory.delete','account',req.params.id,{session_id:req.params.sid,memory_id:req.params.eid});res.json(p);});
 api.put('/generator/accounts/:id/brand',sessionOnly,(req,res)=>{const p=storytelling.saveProfile(U(req),req.params.id,req.body||{});audit(req.auth,'brand.save','account',req.params.id);res.json(p);});
 api.post('/generator/accounts/:id/assets',sessionOnly,async(req,res)=>{const p=storytelling.saveAsset(U(req),req.params.id,req.body||{});const asset=p.assets.find(a=>req.params.asset?a.id===req.params.asset:a.media_id===req.body.media_id);if(asset&&['logo','product'].includes(asset.category))await prepareBrandImage(media.getMedia(asset.media_id),asset.category);audit(req.auth,'brand.asset.save','account',req.params.id);res.json(storytelling.profile(U(req),req.params.id));});
+api.get('/generator/accounts/:id/logo-stamp',sessionOnly,(req,res)=>{assertAccount(U(req),req.params.id);res.json({...logoStamp.getStamp(req.params.id),logos:logoStamp.brandLogoMediaIds(req.params.id).length});});
+api.put('/generator/accounts/:id/logo-stamp',sessionOnly,(req,res)=>{const next=logoStamp.saveStamp(U(req),req.params.id,req.body||{});audit(req.auth,'brand.logo_stamp.update','account',req.params.id,next);res.json({...next,logos:logoStamp.brandLogoMediaIds(req.params.id).length});});
 api.patch('/generator/accounts/:id/assets/:asset',sessionOnly,async(req,res)=>{const result=storytelling.saveAsset(U(req),req.params.id,req.body||{},req.params.asset);const asset=result.assets.find(a=>req.params.asset?a.id===req.params.asset:a.media_id===req.body.media_id);if(asset&&['logo','product'].includes(asset.category))await prepareBrandImage(media.getMedia(asset.media_id),asset.category);audit(req.auth,'brand.asset.update','account',req.params.id,{asset_id:req.params.asset});res.json(storytelling.profile(U(req),req.params.id));});
 api.delete('/generator/accounts/:id/assets/:asset',sessionOnly,(req,res)=>{const result=storytelling.removeAsset(U(req),req.params.id,req.params.asset);audit(req.auth,'brand.asset.delete','account',req.params.id,{asset_id:req.params.asset});res.json(result);});
 api.get('/generator/accounts/:id/story-jobs',sessionOnly,(req,res)=>res.json({data:storytelling.jobs(U(req),req.params.id)}));

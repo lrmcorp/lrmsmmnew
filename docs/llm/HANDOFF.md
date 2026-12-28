@@ -222,6 +222,34 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Logo stamp from the current Brand Kit, per account (2026-12-28)
+
+Reported on @maplejoy.kids: generated images kept the old small colourful logo
+after it was deleted from the Brand Kit. Cause: each draft saved its logo
+reference (`generator_runs.reference_media_ids/roles`) when it was created, and
+the image stage stamped that copy. The profile photo is never used.
+
+- `referenceBytes` now takes the logo from the target account's Brand Kit as it
+  is at image time (all `account_brand_assets` with category `logo`, up to 3).
+  A draft's own logo is used only when the Brand Kit has no logo. With the stamp
+  turned off, no logo is used or reserved.
+- Several Brand Kit logos are colour variants: `composeProtectedAssets` stamps
+  exactly one, the one whose brightness differs most from the background where
+  it lands (brown monogram on light, cream on dark). Variants are never tinted
+  or faded by the model's `logo_tint` / `logo_soft`.
+- Per-account settings in `accounts.logo_stamp` (`src/services/logo-stamp.js`):
+  `enabled`, `position` (`auto` keeps the model's quiet-corner choice and the
+  busy-corner move; a fixed corner is never moved), `width_pct` (4–30, logo
+  width as a share of the image width, 5% margin). API
+  `GET/PUT /v1/generator/accounts/:id/logo-stamp` (session, account scope,
+  audited `brand.logo_stamp.update`); UI card "Logo stamp" on the Brand Kit tab.
+- Images already generated keep the logo baked into them; only new images,
+  redone slides and new drafts use the new logo.
+- Tested: compositor unit test (variant choice, 11% bottom-right, fixed corner,
+  sources unchanged) and a pipeline test where a draft saved with an old logo is
+  stamped with the Brand Kit monogram, and nothing when off. Not checked against
+  the real @maplejoy.kids Brand Kit files.
+
 ### MCP: scheduling straight from Claude (2026-12-26)
 
 The existing remote MCP server (`/mcp`, Streamable HTTP, OAuth 2.1 + PKCE +
