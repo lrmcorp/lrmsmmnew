@@ -1,6 +1,8 @@
 import {prepareBrandImage} from '../services/brand-cutout.js';
 import {dashboardSummary,requestReconnect} from '../services/dashboard.js';
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import { authenticate, requireWrite, requireOwner, createApiKey, listApiKeys, revokeApiKey, publicUser, createUser, revokeAllMachineAccess } from '../auth.js';
 import { all, run, one, now, kvGet, kvSet } from '../db.js';
 import { err, hashPassword } from '../util.js';
@@ -452,6 +454,19 @@ api.get('/media/:id/parts', ownUpload, (req, res) => res.json(media.listParts(re
 api.put('/media/:id/parts/:n', W, ownUpload, rawPart, (req, res) => { media.putPart(req.params.id, req.params.n, req.body); res.status(204).end(); });
 api.post('/media/:id/complete', W, ownUpload, async (req, res) => res.json(await media.completeUpload(req.params.id)));
 api.get('/media', (req, res) => res.json(media.listMedia(req.query)));
+// Full-size original for download: the uploaded file as it was received (a PNG
+// keeps its own bytes), or the stored file for AI results and photos. Same
+// visibility as the media record, plus Brand Kit media of an assigned account.
+api.get('/media/:id/download', (req, res) => {
+  const m = media.getMedia(req.params.id);
+  if (!(m.in_library || m.user_id === U(req).id || storytelling.canUseBrandMedia(U(req), m.id))) throw err(404, 'not_found', 'Private media not found.');
+  const file = m.source_path && fs.existsSync(m.source_path) ? m.source_path : m.path;
+  if (m.status !== 'ready' || !file || !fs.existsSync(file)) throw err(404, 'not_found', 'This file is no longer stored.');
+  const ext = file === m.source_path ? 'png' : ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'video/mp4': 'mp4', 'video/quicktime': 'mov' })[m.mime] || 'bin';
+  const base = String(m.original_name || m.id).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[^\w.-]+/g, '_').slice(0, 120) || m.id;
+  res.set('Cache-Control', 'private, no-store');
+  res.attachment(`${base}.${ext}`).sendFile(path.resolve(file));
+});
 api.get('/media/:id', (req, res) => res.json(media.publicMedia(privateMedia(req))));
 api.patch('/media/:id', W, (req, res) => {
   privateMedia(req, { mutating: true });

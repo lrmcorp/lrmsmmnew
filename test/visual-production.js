@@ -83,6 +83,19 @@ try{
   assert.ok(!(offResult.steps.image.protected_placements?.[0]||[]).some(p=>p.role==='logo'),'no logo when the stamp is off');
   run("DELETE FROM account_brand_assets WHERE id IN ('kit-brown','kit-cream')");run("UPDATE accounts SET logo_stamp=NULL WHERE id='visual-brand'");
  });
+ await test('an AI result downloads at full size for its owner only, as an attachment',async()=>{
+  const big=await sharp({create:{width:1080,height:1350,channels:3,background:'#c84'}}).jpeg({quality:100}).toBuffer();
+  const slide=await media.saveBuffer(user.id,big,{inLibrary:false,originalName:'gen_B-P-rgiGuR2T-slide-1'});
+  const r=await real(base+`/v1/media/${slide.id}/download`,{headers:{cookie}});
+  assert.equal(r.status,200);assert.match(r.headers.get('content-disposition'),/attachment; filename=gen_B-P-rgiGuR2T-slide-1\.jpg/);
+  const bytes=Buffer.from(await r.arrayBuffer());assert.ok(bytes.equals(fs.readFileSync(media.getMedia(slide.id).path)),'the stored file, not a thumbnail');
+  assert.equal((await sharp(bytes).metadata()).width,1080);
+  const png=await media.saveBuffer(user.id,await sharp({create:{width:500,height:300,channels:4,background:{r:10,g:20,b:30,alpha:.5}}}).png().toBuffer(),{inLibrary:false,originalName:'logo.png'});
+  const p=await real(base+`/v1/media/${png.id}/download`,{headers:{cookie}});assert.match(p.headers.get('content-disposition'),/logo\.png/);
+  assert.ok(Buffer.from(await p.arrayBuffer()).equals(fs.readFileSync(media.getMedia(png.id).source_path)),'an uploaded PNG downloads as the original bytes');
+  const outsider=await real(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:other.email,password:'fixture-password'})});
+  assert.equal((await real(base+`/v1/media/${slide.id}/download`,{headers:{cookie:outsider.headers.get('set-cookie').split(';')[0]}})).status,404);
+ });
  await test('deleting unused media removes both publishing JPEG and private original PNG',async()=>{
   const file=await media.saveBuffer(user.id,image,{inLibrary:false}),stored=media.getMedia(file.id);assert.ok(fs.existsSync(stored.path));assert.ok(fs.existsSync(stored.source_path));const {prepareBrandImage,cutoutFiles}=await import('../src/services/brand-cutout.js');await prepareBrandImage(stored);await prepareBrandImage(stored,'logo');const preparedFiles=cutoutFiles(stored),logoFiles=cutoutFiles(stored,'logo');assert.ok(fs.existsSync(preparedFiles.image));assert.ok(fs.existsSync(logoFiles.image));media.deleteMedia(file.id);for(const files of [preparedFiles,logoFiles]){assert.ok(!fs.existsSync(files.image));assert.ok(!fs.existsSync(files.meta));}assert.ok(!fs.existsSync(stored.path));assert.ok(!fs.existsSync(stored.source_path));
  });
