@@ -222,6 +222,40 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Generator: session page, truncated concepts, draft limit (2026-12-28)
+
+- **Session page no longer redraws itself.** It polled every 5 s and redrew the
+  whole page each time, replacing the Retry and Try again buttons under the
+  pointer. `public/content-workspace.js` now redraws only when the session data
+  changed, waits while a button is pressed or an input is focused, keeps an
+  unchanged error message in place, and polls every 5 s only while a draft is
+  queued or running (every 30 s otherwise). The Drafts index does the same.
+  On phones the one-draft review view had no Retry at all; the side panel now
+  shows **Try again** under the failure details.
+- **Truncated concept answers are retried.** `generateText` reports a reply that
+  stopped at the token limit (`finish_reason` length / max_tokens) as
+  `truncated`, or `provider_truncated` when nothing usable came back. Concept,
+  reviewer (revision) and visual stages retry once on the same model with about
+  1.75x the budget and a reminder to keep fields short (`planWithRetry` in
+  `generator.js`); the retry is recorded in `steps.<stage>.retried`.
+  `provider_truncated` does not trigger the provider fallback chain.
+  JSON wrapped in prose is now read from the first `{` to the last `}`.
+- **DeepSeek thinking allowance.** `deepseek-flash` (and the legacy
+  `deepseek-v4-flash`, now served by DeepSeek-V4.1-Flash) thinks by default and
+  the chain of thought counts against `max_tokens` (API docs, Thinking Mode), so
+  a budget sized for the answer ran out mid-JSON. DeepSeek requests now add
+  16,000 tokens on top of the stage budget (maximum output is 384K).
+- **Draft limit.** `src/services/draft-limit.js` replaces the six copies of the
+  old check. Active = queued, running, concept_review, review; failed,
+  cancelled, planned and approved never count (failed never counted before
+  either; the old limit was 40 per *user* across all accounts, which is what
+  blocked new sessions). Now 40 per account and 200 per user, with a message
+  saying how many are active and that failed drafts do not count.
+- Tested: generator suite (truncation retry, DeepSeek allowance, per-account
+  limit), CI 152, e2e 62, redesign-browser, and a browser script at 1280 and
+  375 px (no redraw for 16 s on a failed session, Retry/Try again click opens
+  the cost dialog). Not tested against the real DeepSeek API.
+
 ### AI results in the media picker; full-size download (2026-12-28)
 
 - The shared media picker (`pickMedia` in `public/app.js`, used by New Post

@@ -1,3 +1,4 @@
+import {assertDraftCapacity} from './draft-limit.js';
 import {ASSET_PRESERVATION} from './brand-asset-policy.js';
 import {resolveOutputLanguage,normalizeLanguage,outputLanguageClause} from './output-language.js';
 import {CAPTION_SHAPE} from './caption-policy.js';
@@ -222,7 +223,7 @@ export async function processJob(user,jid,{generateText,keyOf,slotsFor,normalize
   checkpoint();const current=profile(user,body.account_id);if(current.revision!==p.revision)throw err(409,'story_changed',"Account memory has changed. Review the session before continuing.");
   const latest=slotsFor({account_ids:[body.account_id],content_count:body.content_count,start_date:body.start_date,end_date:body.end_date,times:body.times},user);
   if(JSON.stringify(latest.candidate_slots)!==JSON.stringify(available))throw err(409,'story_slots_changed',"Schedule slots changed during the discussion. Retry the session to create a new schedule.");
-  if(body.produce_media&&one("SELECT COUNT(*) n FROM generator_runs WHERE user_id=? AND status IN ('queued','running','concept_review','review')",user.id).n+body.content_count>40)throw err(409,'generator_limit',"Complete active drafts first. A maximum of 40 active posts is allowed. Story stages have been saved.");
+  if(body.produce_media)assertDraftCapacity(user,[body.account_id],body.content_count);
   const plan={id:id('plan')};
   tx(()=>{
    run('INSERT INTO generator_plans(id,user_id,request_id,request_hash,brief,start_date,end_date,content_count,recommendation,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',plan.id,user.id,'story-'+jid,initial.request_hash,(p.memory_session_title+'\n'+p.seed).slice(0,7000),body.start_date,body.end_date,body.content_count,JSON.stringify(latest.recommendation),now());
