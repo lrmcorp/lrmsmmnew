@@ -1,3 +1,4 @@
+import { failInterrupted as failInterruptedStories } from './services/admin-story.js';
 import {prepareBrandImage,cutoutFiles} from './services/brand-cutout.js';
 import express from 'express';
 import { hrdEnabled, hrdLogin } from './services/hrd.js';
@@ -354,6 +355,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.log(`  Instagram: ${e.IG_APP_ID && e.IG_APP_SECRET ? 'configured' : 'WARNING: IG_APP_ID / IG_APP_SECRET not configured'}`);
       console.log(`  Threads:   ${e.THREADS_APP_ID && e.THREADS_APP_SECRET ? 'configured' : 'not configured (optional)'}`);
     }
+    try { failInterruptedStories(); } catch { /* nothing to mark */ }
     startWorker();
   });
 }

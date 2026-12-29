@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { all, kvGet, kvSet, run } from '../db.js';
 import { err, encrypt, decrypt } from '../util.js';
 import { KPI_TIERS, kpiPoints } from './reply-log.js';
+import { storyCounts, STORY_TARGET_PER_DAY } from './admin-story.js';
 
 const SECRET = 'hrd-kpi:secret', META = 'hrd-kpi:meta';
 const MAX_SKEW = 300; // seconds
@@ -75,6 +76,28 @@ export function replyKpi({ fromDate, toDate } = {}) {
     }
     by.set(r.user_id, e);
   }
+  // Story target (2026-12-29): every Admin posts 2 Stories a day (instructor
+  // session recordings). Days are counted up to today; more than 2 on one day
+  // does not make up for a missed day.
+  const todayWib = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const lastDay = toDate < todayWib ? toDate : todayWib;
+  const days = lastDay < fromDate ? 0 : Math.round((wibStart(lastDay) - from) / 86400000) + 1;
+  const stories = storyCounts(from.toISOString(), to.toISOString());
+  const admins = all("SELECT id, hrd_user_id, email, name, branch FROM users WHERE role='chat_admin'");
+  for (const u of admins) if (!by.has(u.id)) by.set(u.id, { hris_user_id: u.hrd_user_id ? Number(u.hrd_user_id) : null, email: u.email ? String(u.email).toLowerCase() : null, name: u.name, branch: u.branch, replies: 0, scored_replies: 0, kpi_points: 0, within_5_minutes: 0, times: [] });
+  for (const uid of Object.keys(stories)) if (!by.has(uid)) {
+    const u = all('SELECT hrd_user_id, email, name, branch FROM users WHERE id=?', uid)[0];
+    if (u) by.set(uid, { hris_user_id: u.hrd_user_id ? Number(u.hrd_user_id) : null, email: u.email ? String(u.email).toLowerCase() : null, name: u.name, branch: u.branch, replies: 0, scored_replies: 0, kpi_points: 0, within_5_minutes: 0, times: [] });
+  }
+  const adminIds = new Set(admins.map((a) => a.id));
+  for (const [uid, e] of by) {
+    const st = stories[uid];
+    const target = adminIds.has(uid) ? days * STORY_TARGET_PER_DAY : 0;
+    e.stories_published = st?.stories || 0;
+    e.story_days_met = st ? Object.values(st.days).filter((n) => n >= STORY_TARGET_PER_DAY).length : 0;
+    e.story_target = target;
+    e.story_score = target ? Math.round(Math.min(1, (st?.counted || 0) / target) * 1000) / 10 : null;
+  }
   const employees = [...by.values()].map(({ times, ...e }) => {
     const s = [...times].sort((a, b) => a - b), m = Math.floor(s.length / 2);
     return { ...e,
@@ -83,7 +106,7 @@ export function replyKpi({ fromDate, toDate } = {}) {
   }).sort((a, b) => b.kpi_points - a.kpi_points || (a.median_response_seconds ?? 1e12) - (b.median_response_seconds ?? 1e12));
   // Rank by points: the fastest, most active responders come first.
   employees.forEach((e, i) => { e.rank = i + 1; });
-  return { fromDate, toDate, timezone: 'Asia/Jakarta', tiers: KPI_TIERS.map(({ maxSeconds, points }) => ({ max_seconds: maxSeconds, points })), employees };
+  return { fromDate, toDate, timezone: 'Asia/Jakarta', story_target_per_day: STORY_TARGET_PER_DAY, story_days: days, tiers: KPI_TIERS.map(({ maxSeconds, points }) => ({ max_seconds: maxSeconds, points })), employees };
 }
 
 export function notePull(fromDate, toDate) {
