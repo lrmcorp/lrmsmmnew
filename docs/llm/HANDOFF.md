@@ -222,6 +222,17 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Instagram Story video: publish now, file removed after (2026-12-29)
+
+- Owner asked for Story video upload that publishes immediately and is removed
+  from the server afterwards. Both already worked: New Post → Instagram Story
+  accepts one video (3–60 s, up to 300 MB, chunked upload), Publish Story posts
+  now, and `purgePublishedMedia` (every worker tick) deletes the file once every
+  post using it is published. Only the Story hint text changed to say so.
+- Checked with a browser script at 375 px against the mock Graph: 1080×1920
+  8 s MP4 → Publish Story → target published with `format: story` → next purge
+  set media `status='purged'` and the file was gone. Not tested on a real account.
+
 ### Generator: session page, truncated concepts, draft limit (2026-12-28)
 
 - **Session page no longer redraws itself.** It polled every 5 s and redrew the
