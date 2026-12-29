@@ -222,6 +222,40 @@ anything else; the summary line alone is useless for diagnosis.
 
 ## Recent implemented releases
 
+### Post Story for Admins, branch label, Story KPI (2026-12-29)
+
+- Owner decisions: Admins (chat_admin) may post Stories that go live at once
+  on their own brand accounts (no approval); target **2 Stories per Admin per
+  WIB day** (instructor session recordings that used to go only to the WA group);
+  each Story carries a short bold branch label such as "Daily Dose Green Garden".
+- Page `#/stories/post` (`public/story-post.js`), in every role's menu. One
+  photo or one video (3–60 s), label prefilled from account `brand` + user
+  `branch` (`defaultLabel`, no repeated brand), 9:16 preview with the label,
+  today's count against the target.
+- API (`src/services/admin-story.js`): `GET /v1/stories/post-now/defaults`,
+  `POST /v1/stories/post-now` (idempotent per `request_id`, 202 + job),
+  `GET /v1/stories/post-now/:id`. A job draws the label (sharp/pango, Inter Bold,
+  white on a 55% dark pill, 4% of width, 16% above the bottom) into a copy:
+  photos as JPEG, videos re-encoded H.264/AAC MP4 at most 1080 wide
+  (`-preset veryfast -threads 2`, one job at a time). The unlabelled upload is
+  deleted; the copy (`in_library=0`) is posted with `source='admin_story'` and
+  purged after publish. Jobs interrupted by a restart are marked failed at boot.
+  Jobs live in kv (`admin-story:*`).
+- Admin allowlist now includes the media upload routes only; uploads by an Admin
+  are forced out of the library server-side (`/media/upload`, `/media/uploads`).
+  `/v1/media` and `/v1/posts` stay closed to Admins.
+- KPI: `storyCounts` counts published `admin_story` Stories per creator per WIB
+  day, capped at 2 a day. `/integrations/hrd/reply-kpi` adds per employee
+  `stories_published`, `story_days_met`, `story_target` (2 × days up to today,
+  Admins only) and `story_score` (0–100), plus `story_target_per_day` and
+  `story_days`; every Admin is listed even without replies. Reply Audit shows a
+  "Stories posted" section. **HRD does not use these fields yet**: the HRD repo
+  needs a change (weight decided by the owner/HRD developer).
+- Tested: `test/admin-story.js` (photo + video, label pixels, library
+  exclusion, idempotency, other brand 404, 75 s video 400, KPI cap), CI 159,
+  e2e 62, browser script at 375 px as an Admin (no horizontal overflow, file
+  removed after publish). Not tested on a real Instagram account.
+
 ### Instagram Story video: publish now, file removed after (2026-12-29)
 
 - Owner asked for Story video upload that publishes immediately and is removed

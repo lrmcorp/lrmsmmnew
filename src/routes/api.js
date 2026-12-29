@@ -25,13 +25,14 @@ import * as eng from '../services/engagement.js';
 import * as msgs from '../services/messages.js';
 import { RULES } from '../services/rules.js';
 import { runPublisherTick } from '../services/publisher.js';
-import { assertAccount, assertPostView, assertPostEdit, scopeSql, scopeOf, setAssignments, assignedAccounts, assignedCompanies, setCompanyAssignments, ROLES, isOwner, isChatAdmin } from '../services/scope.js';
+import { assertAccount, assertPostView, assertPostEdit, scopeSql, scopeOf, setAssignments, assignedAccounts, assignedCompanies, setCompanyAssignments, ROLES, isOwner, isChatAdmin, canAccount } from '../services/scope.js';
 import { listCompanies, saveCompany, moveAccount, deleteCompany } from '../services/companies.js';
 import { audit, listAudit } from '../services/audit.js';
 import { bus } from '../services/events.js';
 import { stats as webhookStats, verifyTokenInfo, setVerifyToken } from './webhooks.js';
 import { config } from '../config.js';
 import * as logoStamp from '../services/logo-stamp.js';
+import * as adminStory from '../services/admin-story.js';
 import * as storytelling from '../services/storytelling.js';
 import * as generator from '../services/generator.js';
 import * as plans from '../llm/plans.js';
@@ -114,6 +115,11 @@ const CHAT_ADMIN_ALLOW = [
   ['*', /^\/messages\/(sync|sync-status|unreplied)$/],
   ['*', /^\/comments(?:\/|$)/],
   ['*', /^\/stories(?:\/|$)/],
+  // Upload one photo or video for a Story (kept out of the Media Library).
+  ['POST', /^\/media\/(upload|uploads)$/],
+  ['GET', /^\/media\/[^/]+\/parts$/],
+  ['PUT', /^\/media\/[^/]+\/parts\/\d+$/],
+  ['POST', /^\/media\/[^/]+\/complete$/],
   ['GET', /^\/ai-replies\/status$/],
   ['*', /^\/accounts\/[^/]+\/reply-knowledge(?:\/versions)?$/],
 ];
@@ -445,11 +451,12 @@ api.post('/drive/files/:key/use', W, async (req, res) => {
 });
 api.post('/media/from-url', W, async (req, res) => res.status(201).json(await media.fromUrl(U(req).id, req.body?.url, req.body || {})));
 api.post('/media/upload', W, raw, async (req, res) => {
-  const inLib = req.query.in_library !== 'false';
+  // Admins upload Story files only; those never go to the team library.
+  const inLib = req.query.in_library !== 'false' && !isChatAdmin(U(req));
   res.status(201).json(await media.saveBuffer(U(req).id, req.body, { originalName: req.get('X-File-Name') ? safeDecode(req.get('X-File-Name')) : null, inLibrary: inLib, alt_text: req.query.alt_text }));
 });
 api.get('/media/usage', (_req, res) => res.json(media.usage()));
-api.post('/media/uploads', W, (req, res) => res.status(201).json(media.createUpload(U(req).id, req.body || {})));
+api.post('/media/uploads', W, (req, res) => res.status(201).json(media.createUpload(U(req).id, { ...(req.body || {}), ...(isChatAdmin(U(req)) ? { in_library: false } : {}) })));
 api.get('/media/:id/parts', ownUpload, (req, res) => res.json(media.listParts(req.params.id)));
 api.put('/media/:id/parts/:n', W, ownUpload, rawPart, (req, res) => { media.putPart(req.params.id, req.params.n, req.body); res.status(204).end(); });
 api.post('/media/:id/complete', W, ownUpload, async (req, res) => res.json(await media.completeUpload(req.params.id)));
@@ -694,9 +701,34 @@ api.delete('/admin/hrd-kpi/secret', sessionOnly, requireOwner, (req, res) => {
 });
 
 // Instagram Story reposts (Owners, Representatives and Admins, for their accounts).
+api.get('/stories/post-now/defaults', sessionOnly, (req, res) => {
+  const u = U(req);
+  const accounts = all("SELECT id,brand,username FROM accounts WHERE platform='instagram' AND status='active'").filter((a) => canAccount(u, a.id));
+  const today = adminStory.storyCounts(new Date(Date.now() - ((Date.now() + 7 * 3600e3) % 864e5)).toISOString(), new Date(Date.now() + 864e5).toISOString())[u.id];
+  res.json({ target_per_day: adminStory.STORY_TARGET_PER_DAY, today: today?.stories || 0, label_max: adminStory.LABEL_MAX, accounts: accounts.map((a) => ({ id: a.id, username: a.username, label: adminStory.defaultLabel(u, a) })) });
+});
+api.post('/stories/post-now', sessionOnly, W, (req, res) => {
+  const job = adminStory.startStory(U(req), req.body || {});
+  audit(req.auth, 'story.post_now', 'account', job.account_id, { job_id: job.id, label: job.label });
+  res.status(202).json(job);
+});
+api.get('/stories/post-now/:id', sessionOnly, (req, res) => res.json(adminStory.getJob(U(req), req.params.id)));
 api.get('/stories/mentions', sessionOnly, (req, res) => res.json({ data: stories.listMentions(U(req), { account_id: req.query.account_id }) }));
 api.post('/stories/repost', sessionOnly, W, async (req, res) => { const r = await stories.repostStory(U(req), req.body || {}); audit(req.auth, 'story.repost', 'post', r.post_id); if (!r.replayed) kick(); res.status(201).json(r); });
-api.get('/reply-log', sessionOnly, requireOwner, (req, res) => res.json(listReplies(U(req), req.query || {})));
+api.get('/reply-log', sessionOnly, requireOwner, (req, res) => {
+  const out = listReplies(U(req), req.query || {});
+  // Story target per Admin for the same period (2 per WIB day, up to today).
+  const to = req.query.to ? new Date(req.query.to) : new Date(), from = req.query.from ? new Date(req.query.from) : new Date(to - 7 * 864e5);
+  if (Number.isFinite(+from) && Number.isFinite(+to) && to > from) {
+    const days = Math.max(1, Math.round((Math.min(+to, Date.now()) - +from) / 864e5));
+    const counts = adminStory.storyCounts(from.toISOString(), to.toISOString());
+    const people = all("SELECT id,name,email,branch,role FROM users WHERE role='chat_admin' OR id IN (" + Object.keys(counts).map(() => '?').join(',') + (Object.keys(counts).length ? ')' : "'')"), ...Object.keys(counts));
+    out.story_summary = people.map((u) => { const c = counts[u.id]; const target = u.role === 'chat_admin' ? days * adminStory.STORY_TARGET_PER_DAY : 0;
+      return { user_id: u.id, name: u.name || u.email, branch: u.branch, stories: c?.stories || 0, counted: c?.counted || 0, target, days }; })
+      .sort((a, b) => (b.target ? b.counted / b.target : 0) - (a.target ? a.counted / a.target : 0) || b.stories - a.stories);
+  }
+  res.json(out);
+});
 api.get('/admin/webhooks', requireOwner, (_req, res) => res.json({ data: accounts.webhookSubscriptions(), received: webhookStats, verify_token: verifyTokenInfo() }));
 api.put('/admin/webhooks/verify-token', W, requireOwner, (req, res) => {
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
