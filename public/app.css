@@ -377,9 +377,14 @@ a.item:hover { background: rgb(248 250 252 / .7); }
 .wait { display: inline-block; margin-top: .25rem; font: 700 .6875rem/1rem var(--font); border-radius: 999px; padding: 0 .5rem; white-space: nowrap; background: var(--am-50); color: var(--am-700); border: 1px solid var(--am-200); }
 .wait.late { background: var(--ro-600); color: #fff; border-color: var(--ro-600); }
 .peer { width: 2.25rem; height: 2.25rem; border-radius: var(--r-lg); background: var(--em-100); color: var(--em-800); border: 1px solid var(--em-200); display: grid; place-items: center; font: 700 .75rem var(--font); flex: none; }
-.dm-thread { display: flex; flex-direction: column; min-width: 0; }
+/* The panel has a fixed height: its row and columns must be allowed to shrink so
+   a long thread scrolls inside .dm-msgs and the reply box stays visible. */
+.dm { grid-template-rows: minmax(0, 1fr); }
+.dm-list { min-height: 0; }
+.dm-thread { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.dm-thread > .dm-head, .dm-thread > .dm-compose-wrap, .dm-thread > .dm-closed { flex: none; }
 .dm-head { display: flex; align-items: center; gap: .75rem; padding: .875rem 1.25rem; border-bottom: 1px solid var(--slate-100); flex-wrap: wrap; }
-.dm-msgs { flex: 1; overflow-y: auto; padding: 1.25rem; display: flex; flex-direction: column; gap: .25rem; background: rgb(248 250 252 / .7); }
+.dm-msgs { flex: 1 1 auto; min-height: 6rem; overflow-y: auto; padding: 1.25rem; display: flex; flex-direction: column; gap: .25rem; background: rgb(248 250 252 / .7); }
 .bubble { max-width: 72%; padding: .625rem .875rem; border-radius: var(--r-xl); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-weight: 500; }
 .bubble.in { background: #fff; border: 1px solid var(--slate-200); align-self: flex-start; border-bottom-left-radius: .25rem; color: var(--slate-800); }
 .bubble.out { background: var(--em-700); color: #fff; align-self: flex-end; border-bottom-right-radius: .25rem; }
